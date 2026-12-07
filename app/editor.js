@@ -1,4 +1,4 @@
-/* JR Studio — editor de design (Fabric.js 5.3)
+/* CANJA — editor de design (Fabric.js 5.3)
  * Partes inspiradas no vue-fabric-editor (MIT, © 2022 秦少卫): controlos de seleção,
  * guias de alinhamento entre objetos, molduras/recorte de imagens e menu de contexto. */
 (function () {
@@ -1611,7 +1611,7 @@
     });
     doc.uploads.forEach(includeAsset);
     return {
-      app: 'JR Studio', version: 3, name: doc.name, width: W(), height: H(), dpi: doc.dpi,
+      app: 'CANJA', version: 3, name: doc.name, width: W(), height: H(), dpi: doc.dpi,
       pages, uploads: doc.uploads, assets: resources
     };
   }
@@ -1620,7 +1620,7 @@
     if (cropCtx) finishCrop(true);
     const data = serialize();
     const r = native
-      ? await native.save({ defaultName: safeName(doc.name) + '.jrstudio', filters: [{ name: 'Design JR Studio', extensions: ['jrstudio'] }], data, filePath: saveAs ? null : doc.filePath })
+      ? await native.save({ defaultName: safeName(doc.name) + '.jrstudio', filters: [{ name: 'Design CANJA', extensions: ['jrstudio'] }], data, filePath: saveAs ? null : doc.filePath })
       : await saveOut({ name: safeName(doc.name) + '.jrstudio', data, mime: 'application/json' });
     if (r) { if (native) doc.filePath = r; $('#saveState').textContent = 'Guardado'; toast('Design guardado'); }
   }
@@ -1631,7 +1631,7 @@
     } catch { toast('Ficheiro inválido'); return; }
     const validSize = value => Number.isInteger(value) && value >= 50 && value <= 8000;
     if (!d || !validSize(d.width) || !validSize(d.height) || !Array.isArray(d.pages)) {
-      toast('Este ficheiro não é um design válido do JR Studio');
+      toast('Este ficheiro não é um design válido do CANJA');
       return;
     }
     const importedAssets = new Map();

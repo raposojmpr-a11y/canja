@@ -50,10 +50,9 @@ function createWindow() {
     height: 900,
     minWidth: 1000,
     minHeight: 640,
-    title: 'JR Studio',
+    title: 'CANJA',
     backgroundColor: '#f4f5f9',
     autoHideMenuBar: true,
-    icon: path.join(__dirname, 'app', 'assets', 'jr-icon.png'),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -149,7 +148,7 @@ ipcMain.handle('open-dialog', async () => {
     properties: ['openFile'],
     filters: [
       { name: 'Design, PDF ou SVG', extensions: ['jrstudio', 'json', 'pdf', 'svg'] },
-      { name: 'Design JR Studio', extensions: ['jrstudio', 'json'] },
+      { name: 'Design CANJA', extensions: ['jrstudio', 'json'] },
       { name: 'Documento PDF', extensions: ['pdf'] },
       { name: 'Gráfico SVG', extensions: ['svg'] }
     ]
@@ -179,7 +178,7 @@ ipcMain.handle('autosave-read', () => {
 
 // Pedidos à internet feitos no processo principal (evita CORS e mantém o canvas exportável)
 const fetchOptions = () => ({
-  headers: { 'User-Agent': 'JR-Studio/1.0' },
+  headers: { 'User-Agent': 'CANJA/1.0' },
   credentials: 'omit',
   signal: AbortSignal.timeout(30000)
 });

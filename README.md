@@ -1,4 +1,4 @@
-# JR Studio
+# CANJA
 
 Editor de design offline, para Windows (ARM64 e x64). Construído com Electron + Fabric.js.
 
