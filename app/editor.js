@@ -1,5 +1,5 @@
 /* JR Studio — editor de design (Fabric.js 5.3)
- * Partes inspiradas no vue-fabric-editor (MIT, © 2022 秦少卫): controlos ao estilo Canva,
+ * Partes inspiradas no vue-fabric-editor (MIT, © 2022 秦少卫): controlos de seleção,
  * guias de alinhamento entre objetos, molduras/recorte de imagens e menu de contexto. */
 (function () {
   'use strict';
@@ -154,7 +154,7 @@
     canvas.requestRenderAll(); commit();
   }
 
-  // ---------- controlos ao estilo Canva ----------
+  // ---------- controlos de seleção ----------
   (function setupControls() {
     const C = fabric.Object.prototype.controls, TB = fabric.Textbox.prototype.controls;
     const shadow = ctx => { ctx.shadowColor = 'rgba(0,0,0,.28)'; ctx.shadowBlur = 4; ctx.shadowOffsetY = 1; };

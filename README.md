@@ -1,9 +1,9 @@
 # JR Studio
 
-Editor de design tipo Canva, offline, para Windows (ARM64 e x64). Construído com Electron + Fabric.js.
+Editor de design offline, para Windows (ARM64 e x64). Construído com Electron + Fabric.js.
 
 ## Funcionalidades
-- Interface ao estilo Canva: barra lateral (Design, Elementos, Texto, Carregar, Fotos, Desenhar, Fundo, Camadas), barra contextual, barra flutuante sobre a seleção e menu do botão direito
+- Interface do editor: barra lateral (Design, Elementos, Texto, Carregar, Fotos, Desenhar, Fundo, Camadas), barra contextual, barra flutuante sobre a seleção e menu do botão direito
 - 16 tamanhos prontos + personalizado; 13 modelos que se adaptam ao tamanho
 - Páginas empilhadas com título, mover, duplicar, eliminar; grelha de páginas; modo Apresentar
 - Texto com 30 fontes Google incluídas (offline) + fontes do Windows, efeitos (sombra, elevar, contorno, oco, néon, fundo, falha, eco) e texto curvo

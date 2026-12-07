@@ -2,7 +2,7 @@
   "name": "jr-studio",
   "productName": "JR Studio",
   "version": "1.1.0",
-  "description": "Editor de design tipo Canva, offline, para Windows",
+  "description": "Editor de design offline para Windows",
   "author": "João Raposo",
   "license": "MIT",
   "main": "main.js",
