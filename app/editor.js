@@ -144,22 +144,18 @@
     a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click();
     setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1500);
   }
-  const dataURLtoB64 = u => u.slice(u.indexOf(',') + 1);
-  function b64toBlob(b64, type) {
-    const bin = atob(b64); const arr = new Uint8Array(bin.length);
-    for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
-    return new Blob([arr], { type });
-  }
   async function saveOut({ name, filters, data, encoding, mime }) {
-    if (native) return native.save({ defaultName: name, filters, data, encoding });
-    if (encoding === 'base64') download(name, b64toBlob(data, mime));
-    else download(name, new Blob([data], { type: mime }));
+    if (native) return native.save({ defaultName: name, filters, data: data instanceof Blob ? await data.arrayBuffer() : data, encoding });
+    download(name, data instanceof Blob ? data : new Blob([data], { type: mime }));
     return name;
   }
 
   // ---------- documento ----------
-  function newDoc(w, h, name) {
-    doc = { name: name || 'Design sem título', width: Math.round(w), height: Math.round(h), pages: [blankPage()], uploads: [], filePath: null };
+  const printPreset = p => p && ['Impressão', 'Documentos'].includes(p.cat);
+  const presetDpi = (width, height) => D.presets.some(p => printPreset(p) &&
+    ((p.w === width && p.h === height) || (p.h === width && p.w === height))) ? 300 : 96;
+  function newDoc(w, h, name, dpi = 96) {
+    doc = { name: name || 'Design sem título', width: Math.round(w), height: Math.round(h), dpi, pages: [blankPage()], uploads: [], filePath: null };
     cur = 0;
     openEditor();
   }
@@ -696,19 +692,34 @@
     redoStack = [];
     loadJSON(templateJSON(t), () => { savePage(); afterChange(); updateBgDot(); toast('Modelo aplicado — Ctrl+Z para desfazer'); });
   }
-  async function renderJSONToURL(json, multiplier, format = 'png', quality = 0.92, transparent = false) {
+  async function renderPage(json, render) {
     await ensureFonts(json);
-    return new Promise(res => {
-      const sc = new fabric.StaticCanvas(document.createElement('canvas'), { width: W(), height: H(), enableRetinaScaling: false, renderOnAddRemove: false });
-      sc.loadFromJSON(json || { objects: [] }, () => {
-        if (transparent) sc.getObjects().filter(o => o.isBg).forEach(o => sc.remove(o));
-        sc.getObjects().filter(o => o.isTemp).forEach(o => sc.remove(o));
-        sc.backgroundColor = transparent ? null : '#ffffff';
-        sc.renderAll();
-        const url = sc.toDataURL({ format, quality, multiplier });
-        sc.dispose(); res(url);
-      });
+    const sc = new fabric.StaticCanvas(document.createElement('canvas'), {
+      width: 1, height: 1, enableRetinaScaling: false, renderOnAddRemove: false
     });
+    try {
+      await new Promise(resolve => sc.loadFromJSON(json || { objects: [] }, resolve));
+      return await render(sc);
+    } finally { sc.dispose(); }
+  }
+  function pageBitmap(sc, width, height, multiplier, transparent) {
+    sc.getObjects().filter(o => o.isTemp || (transparent && o.isBg)).forEach(o => sc.remove(o));
+    sc.backgroundColor = transparent ? null : '#ffffff';
+    return sc.toCanvasElement(multiplier, { width, height });
+  }
+  function renderJSONToURL(json, multiplier, format = 'png', quality = 0.92, transparent = false) {
+    const width = W(), height = H();
+    return renderPage(json, sc => pageBitmap(sc, width, height, multiplier, transparent).toDataURL('image/' + format, quality));
+  }
+  function renderPageBlob(json, width, height, scale, mime, quality, transparent) {
+    return renderPage(json, sc => new Promise((resolve, reject) => {
+      const bitmap = pageBitmap(sc, width, height, scale, transparent);
+      bitmap.toBlob(blob => {
+        bitmap.width = bitmap.height = 1;
+        if (blob) resolve(blob);
+        else reject(new Error('Não foi possível gerar a imagem'));
+      }, mime, quality);
+    }));
   }
   let tplKey = '';
   async function renderTemplateThumbs() {
@@ -1523,7 +1534,7 @@
   function serialize() {
     flushCommitNow(); savePage();
     return JSON.stringify({
-      app: 'JR Studio', version: 2, name: doc.name, width: W(), height: H(),
+      app: 'JR Studio', version: 2, name: doc.name, width: W(), height: H(), dpi: doc.dpi,
       pages: doc.pages.map(p => ({ title: p.title || '', canvas: p.json ? JSON.parse(p.json) : null })), uploads: doc.uploads || []
     });
   }
@@ -1539,7 +1550,7 @@
     let d;
     try { d = JSON.parse(text); } catch { toast('Ficheiro inválido'); return; }
     if (!d || !d.width || !Array.isArray(d.pages)) { toast('Este ficheiro não é um design do JR Studio'); return; }
-    doc = { name: d.name || 'Design', width: d.width, height: d.height, uploads: d.uploads || [], filePath,
+    doc = { name: d.name || 'Design', width: d.width, height: d.height, dpi: [96, 300].includes(d.dpi) ? d.dpi : presetDpi(d.width, d.height), uploads: d.uploads || [], filePath,
       pages: d.pages.map(p => {
         const c = p && p.canvas !== undefined ? p.canvas : p; // compatível com a versão 1
         return { ...blankPage(), json: c ? JSON.stringify(c) : null, title: (p && p.title) || '' };
@@ -1588,51 +1599,54 @@
   async function exportAs(kind, pages = 'all', scale = 1, transparent = false) {
     if (cropCtx) finishCrop(true);
     flushCommitNow(); savePage();
+    const { width, height, dpi } = doc;
     const base = safeName(doc.name);
     canvas.discardActiveObject(); canvas.requestRenderAll();
-    const list = (kind === 'pdf' || pages === 'all') ? doc.pages.map((_, i) => i) : [cur];
+    const list = doc.pages.map(({ json }, index) => ({ json, index }))
+      .filter(({ index }) => kind === 'pdf' || pages === 'all' || index === cur);
+    const total = doc.pages.length;
+    const requested = kind === 'pdf' ? Math.max(scale, 1.5) : scale;
+    const multiplier = Math.min(requested, pixelScaleLimit(width, height, 120e6));
+    const reduction = kind !== 'svg' && multiplier < requested
+      ? ` · escala reduzida para ${new Intl.NumberFormat('pt-PT', { maximumFractionDigits: 2 }).format(multiplier)}×` : '';
     try {
-      if (kind === 'png' || kind === 'jpg') {
-        const fmt = kind === 'png' ? 'png' : 'jpeg', mime = 'image/' + fmt;
-        if (list.length === 1) {
-          toast('A preparar…', 8000);
-          const url = await renderJSONToURL(doc.pages[list[0]].json, scale, fmt, 0.92, transparent && kind === 'png');
-          const name = `${base}${doc.pages.length > 1 ? '-' + (list[0] + 1) : ''}.${kind}`;
-          const r = await saveOut({ name, filters: [{ name: kind.toUpperCase(), extensions: [kind] }], data: dataURLtoB64(url), encoding: 'base64', mime });
-          if (r) toast('Transferido: ' + String(r).split(/[\\/]/).pop());
-        } else {
-          const folder = native ? await native.chooseFolder() : null;
-          if (native && !folder) return;
-          toast('A preparar páginas…', 20000);
-          for (const i of list) {
-            const url = await renderJSONToURL(doc.pages[i].json, scale, fmt, 0.92, transparent && kind === 'png');
-            const name = `${base}-${i + 1}.${kind}`;
-            if (native) await native.writeInFolder({ folder, name, data: dataURLtoB64(url) });
-            else download(name, b64toBlob(dataURLtoB64(url), mime));
-          }
-          toast(`${list.length} páginas transferidas`);
-        }
-      } else if (kind === 'pdf') {
-        toast('A gerar PDF…', 20000);
+      if (kind === 'pdf') {
+        toast('A gerar PDF…' + reduction, 20000);
         const { jsPDF } = window.jspdf;
-        const orient = W() >= H() ? 'landscape' : 'portrait';
-        const pdf = new jsPDF({ orientation: orient, unit: 'px', format: [W(), H()], hotfixes: ['px_scaling'], compress: true });
-        for (const [n, i] of list.entries()) {
-          const url = await renderJSONToURL(doc.pages[i].json, Math.max(scale, 1.5), 'jpeg', 0.93);
-          if (n > 0) pdf.addPage([W(), H()], orient);
-          pdf.addImage(url, 'JPEG', 0, 0, W(), H(), undefined, 'FAST');
+        const orient = width >= height ? 'landscape' : 'portrait';
+        const size = [width * 72 / dpi, height * 72 / dpi];
+        const pdf = new jsPDF({ orientation: orient, unit: 'pt', format: size, compress: true });
+        for (const [n, { json }] of list.entries()) {
+          const image = await renderPageBlob(json, width, height, multiplier, 'image/jpeg', 0.93, false);
+          if (n > 0) pdf.addPage(size, orient);
+          pdf.addImage(new Uint8Array(await image.arrayBuffer()), 'JPEG', 0, 0, ...size, undefined, 'FAST');
         }
-        const buf = new Uint8Array(pdf.output('arraybuffer'));
-        const r = await saveOut({ name: base + '.pdf', filters: [{ name: 'PDF', extensions: ['pdf'] }], data: buf, encoding: 'binary', mime: 'application/pdf' });
-        if (r) toast('PDF transferido');
-      } else if (kind === 'svg') {
-        const i = list[0]; await ensureFonts(doc.pages[i].json);
-        const svg = await new Promise(res => {
-          const sc = new fabric.StaticCanvas(document.createElement('canvas'), { width: W(), height: H(), enableRetinaScaling: false });
-          sc.loadFromJSON(doc.pages[i].json || { objects: [] }, () => { const s = sc.toSVG(); sc.dispose(); res(s); });
-        });
-        const r = await saveOut({ name: base + '.svg', filters: [{ name: 'SVG', extensions: ['svg'] }], data: svg, mime: 'image/svg+xml' });
-        if (r) toast('SVG transferido');
+        const data = pdf.output('arraybuffer');
+        const r = await saveOut({ name: base + '.pdf', filters: [{ name: 'PDF', extensions: ['pdf'] }], data, encoding: 'binary', mime: 'application/pdf' });
+        if (r) toast('PDF transferido' + reduction, 5000);
+      } else {
+        const multiple = list.length > 1;
+        const folder = native && multiple ? await native.chooseFolder() : null;
+        if (native && multiple && !folder) return;
+        toast('A preparar…' + reduction, 20000);
+        const svg = kind === 'svg';
+        const mime = svg ? 'image/svg+xml' : kind === 'jpg' ? 'image/jpeg' : 'image/png';
+        const encoding = svg ? undefined : 'binary';
+        for (const { json, index } of list) {
+          const name = `${base}${total > 1 ? '-' + (index + 1) : ''}.${kind}`;
+          const data = svg
+            ? await renderPage(json, sc => sc.toSVG({ width, height, viewBox: { x: 0, y: 0, width, height } }))
+            : await renderPageBlob(json, width, height, multiplier, mime, 0.92, transparent && kind === 'png');
+          if (folder) {
+            await native.writeInFolder({ folder, name, data: svg ? data : await data.arrayBuffer(), encoding });
+          } else if (multiple) {
+            download(name, svg ? new Blob([data], { type: mime }) : data);
+          } else {
+            const r = await saveOut({ name, filters: [{ name: kind.toUpperCase(), extensions: [kind] }], data, encoding, mime });
+            if (r) toast('Transferido: ' + name + reduction, 5000);
+          }
+        }
+        if (multiple) toast(`${list.length} páginas transferidas` + reduction, 5000);
       }
     } catch (e) { console.error(e); toast('Erro ao exportar: ' + e.message, 5000); }
   }
@@ -1683,6 +1697,7 @@
       });
       p.json = JSON.stringify(j); p.thumb = null; p.preview = null;
     });
+    if (nw !== W() || nh !== H()) doc.dpi = presetDpi(nw, nh);
     doc.width = nw; doc.height = nh;
     $('#resizeModal').classList.add('hidden');
     tplKey = '';
@@ -1825,7 +1840,7 @@
       const k = 90 / Math.max(p.w, p.h);
       const b = el('button', 'preset', `<div class="shape"><div style="width:${p.w * k}px;height:${p.h * k}px"></div></div><b>${p.name}</b><span>${p.w} × ${p.h} px</span>`);
       b.dataset.q = norm(p.name + ' ' + p.cat);
-      b.onclick = () => newDoc(p.w, p.h, p.name);
+      b.onclick = () => newDoc(p.w, p.h, p.name, printPreset(p) ? 300 : 96);
       g.appendChild(b);
     });
     [...new Set(D.presets.map(p => p.cat))].forEach(c => {

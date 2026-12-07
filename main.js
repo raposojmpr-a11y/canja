@@ -73,8 +73,7 @@ ipcMain.handle('save-dialog', async (_e, { defaultName, filters, data, encoding,
     if (r.canceled || !r.filePath) return null;
     target = r.filePath;
   }
-  if (encoding === 'base64') fs.writeFileSync(target, Buffer.from(data, 'base64'));
-  else if (encoding === 'binary') fs.writeFileSync(target, Buffer.from(data));
+  if (encoding === 'binary') fs.writeFileSync(target, Buffer.from(data));
   else fs.writeFileSync(target, data, 'utf8');
   return target;
 });
@@ -85,9 +84,9 @@ ipcMain.handle('choose-folder', async () => {
   return r.filePaths[0];
 });
 
-ipcMain.handle('write-in-folder', (_e, { folder, name, data }) => {
+ipcMain.handle('write-in-folder', (_e, { folder, name, data, encoding }) => {
   const p = path.join(folder, name);
-  fs.writeFileSync(p, Buffer.from(data, 'base64'));
+  fs.writeFileSync(p, encoding === 'binary' ? Buffer.from(data) : data, 'utf8');
   return p;
 });
 
