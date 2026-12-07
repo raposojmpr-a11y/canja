@@ -1,6 +1,6 @@
 # CANJA
 
-Editor de design offline, para Windows (ARM64 e x64). Construído com Electron + Fabric.js.
+Editor de design offline, para Windows (x86, x64 e ARM64). Construído com Electron + Fabric.js.
 
 ## Funcionalidades
 - Interface do editor: barra lateral (Design, Elementos, Texto, Carregar, Fotos, Desenhar, Fundo, Camadas), barra contextual, barra flutuante sobre a seleção e menu do botão direito
@@ -17,12 +17,12 @@ Editor de design offline, para Windows (ARM64 e x64). Construído com Electron +
 
 ## Instalar ou usar sem instalação
 
-Para usar o mesmo executável num PC Intel/AMD ou num Surface com Snapdragon, descarrega o artefacto `CANJA-Portatil-Windows`, extrai-o e abre `CANJA-<versão>-Portatil.exe`. A gravação automática fica em `CANJA-dados`, junto ao executável.
+Para usar o mesmo executável em Windows x86 (32 bits), x64 (Intel/AMD de 64 bits) ou ARM64 (por exemplo, Surface com Snapdragon), descarrega o artefacto `CANJA-Portatil-Windows`, extrai-o e abre `CANJA-<versão>-Portatil.exe`. A gravação automática fica em `CANJA-dados`, junto ao executável.
 
-No separador **Actions**, abre a execução de «Instalador Windows» e descarrega o artefacto `CANJA-Windows`:
+No separador **Actions**, abre a execução de «Instalador Windows» e descarrega o instalador da arquitetura do teu PC:
 - `CANJA-<versão>-arm64-Instalador.exe`: instalador para Surface com Snapdragon (ARM64)
-- `CANJA-<versão>-x64-Instalador.exe`: instalador para PCs Intel/AMD
-- `.zip`: versão portátil (descompactar e correr `CANJA.exe`)
+- `CANJA-<versão>-x64-Instalador.exe`: instalador para PCs Intel/AMD com Windows de 64 bits
+- `CANJA-<versão>-ia32-Instalador.exe`: instalador para PCs com Windows de 32 bits
 
 Para criar uma release com os instaladores: `git tag v1.0.0 && git push --tags`.
 
