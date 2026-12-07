@@ -1042,9 +1042,9 @@
 
     $('#btnPos').onclick = openPosition;
     $('#btnOpacity').onclick = () => openPopover($('#btnOpacity'), pop => {
-      const a = canvas.getActiveObject(); const v = Math.round((a.opacity ?? 1) * 100);
+      const v = Math.round((selObjs()[0]?.opacity ?? 1) * 100);
       pop.innerHTML = `<label class="field">Transparência <span class="range-val">${v}</span><input type="range" min="0" max="100" value="${v}"></label>`;
-      const r = pop.querySelector('input'); r.oninput = () => { r.previousElementSibling.textContent = r.value; a.set('opacity', +r.value / 100); canvas.requestRenderAll(); }; r.onchange = () => commit();
+      const r = pop.querySelector('input'); r.oninput = () => { r.previousElementSibling.textContent = r.value; each(o => o.set('opacity', +r.value / 100), true); }; r.onchange = () => commit();
     });
     $('#btnFlip').onclick = () => openPopover($('#btnFlip'), pop => {
       pop.innerHTML = '<div class="menu-in"><button class="btn wide" data-f="x" style="margin-bottom:6px"><i data-ic="flip-horizontal"></i>Virar na horizontal</button><button class="btn wide" data-f="y"><i data-ic="flip-vertical"></i>Virar na vertical</button></div>';
@@ -1252,35 +1252,49 @@
   function position(act) {
     const a = canvas.getActiveObject(); if (!a) return;
     const minIdx = () => canvas.getObjects().filter(o => o.isBg || o.isBgImg).length;
-    const items = a.type === 'activeSelection' ? a.getObjects() : null;
+    const items = a.type === 'activeSelection' ? a.getObjects().slice() : null;
     const move = (o, dx, dy) => { o.left += dx; o.top += dy; o.setCoords(); };
     if (items && /^(left|right|top|bottom|hcenter|vcenter|distH|distV)$/.test(act)) {
-      const sr = { left: -a.width / 2, top: -a.height / 2, width: a.width, height: a.height };
-      const rects = items.map(o => ({ o, r: o.getBoundingRect(true, true) }));
-      // dentro da seleção, as coordenadas são relativas ao centro do grupo
-      const loc = o => { const w = o.getScaledWidth(), h = o.getScaledHeight(); return { l: o.left - (o.originX === 'center' ? w / 2 : 0), t: o.top - (o.originY === 'center' ? h / 2 : 0), w, h }; };
-      void rects;
+      // desfaz a seleção para trabalhar em coordenadas absolutas (rotação, origem e escala incluídas)
+      canvas.discardActiveObject();
+      const L = items.filter(o => !o.locked).map(o => ({ o, r: o.getBoundingRect(true, true) }));
+      const all = items.map(o => o.getBoundingRect(true, true));
+      const box = { l: Math.min(...all.map(r => r.left)), t: Math.min(...all.map(r => r.top)) };
+      box.r = Math.max(...all.map(r => r.left + r.width)); box.b = Math.max(...all.map(r => r.top + r.height));
       if (act === 'distH' || act === 'distV') {
-        const key = act === 'distH' ? 'l' : 't', size = act === 'distH' ? 'w' : 'h';
-        const L = items.map(o => ({ o, ...loc(o) })).sort((x, y) => x[key] - y[key]);
-        if (L.length < 3) { toast('Seleciona pelo menos 3 elementos'); return; }
-        const total = L.reduce((s, x) => s + x[size], 0), span = (L[L.length - 1][key] + L[L.length - 1][size]) - L[0][key];
-        const gap = (span - total) / (L.length - 1); let pos = L[0][key];
-        L.forEach(x => { const d = pos - x[key]; if (act === 'distH') move(x.o, d, 0); else move(x.o, 0, d); pos += x[size] + gap; });
-      } else items.forEach(o => {
-        const r = loc(o);
-        if (act === 'left') move(o, sr.left - r.l, 0); if (act === 'right') move(o, sr.left + sr.width - r.l - r.w, 0);
-        if (act === 'hcenter') move(o, -r.l - r.w / 2, 0); if (act === 'top') move(o, 0, sr.top - r.t);
-        if (act === 'bottom') move(o, 0, sr.top + sr.height - r.t - r.h); if (act === 'vcenter') move(o, 0, -r.t - r.h / 2);
+        const h = act === 'distH', k = h ? 'left' : 'top', sz = h ? 'width' : 'height';
+        if (L.length < 3) toast('Seleciona pelo menos 3 elementos desbloqueados');
+        else {
+          L.sort((x, y) => (x.r[k] + x.r[sz] / 2) - (y.r[k] + y.r[sz] / 2));
+          const first = L[0].r, last = L[L.length - 1].r;
+          const total = L.reduce((t, x) => t + x.r[sz], 0), span = last[k] + last[sz] - first[k];
+          const gap = (span - total) / (L.length - 1); let pos = first[k];
+          L.forEach(x => { const d = pos - x.r[k]; h ? move(x.o, d, 0) : move(x.o, 0, d); pos += x.r[sz] + gap; });
+        }
+      } else L.forEach(({ o, r }) => {
+        if (act === 'left') move(o, box.l - r.left, 0);
+        if (act === 'right') move(o, box.r - (r.left + r.width), 0);
+        if (act === 'hcenter') move(o, (box.l + box.r) / 2 - (r.left + r.width / 2), 0);
+        if (act === 'top') move(o, 0, box.t - r.top);
+        if (act === 'bottom') move(o, 0, box.b - (r.top + r.height));
+        if (act === 'vcenter') move(o, 0, (box.t + box.b) / 2 - (r.top + r.height / 2));
       });
-      a.addWithUpdate(); canvas.requestRenderAll(); commit(); return;
+      canvas.setActiveObject(new fabric.ActiveSelection(items, { canvas }));
+      canvas.requestRenderAll(); commit(); return;
+    }
+    if (/^(front|forward|backward|back)$/.test(act)) {
+      const objs = canvas.getObjects();
+      const sel = (items || [a]).slice().sort((x, y) => objs.indexOf(x) - objs.indexOf(y));
+      if (items) canvas.discardActiveObject();
+      if (act === 'front') sel.forEach(o => canvas.bringToFront(o));
+      else if (act === 'back') sel.forEach((o, n) => canvas.moveTo(o, minIdx() + n));
+      else if (act === 'forward') sel.slice().reverse().forEach(o => { const i = canvas.getObjects().indexOf(o), nx = canvas.getObjects()[i + 1]; if (nx && !sel.includes(nx)) canvas.moveTo(o, i + 1); });
+      else sel.forEach(o => { const i = canvas.getObjects().indexOf(o), pv = canvas.getObjects()[i - 1]; if (i - 1 >= minIdx() && !sel.includes(pv)) canvas.moveTo(o, i - 1); });
+      if (items) canvas.setActiveObject(new fabric.ActiveSelection(items, { canvas }));
+      canvas.requestRenderAll(); commit(); refreshLayers(); return;
     }
     const br = a.getBoundingRect(true, true);
     switch (act) {
-      case 'front': a.bringToFront(); break;
-      case 'forward': a.bringForward(); break;
-      case 'backward': if (canvas.getObjects().indexOf(a) > minIdx()) a.sendBackwards(); break;
-      case 'back': canvas.moveTo(a, minIdx()); break;
       case 'left': move(a, -br.left, 0); break;
       case 'hcenter': move(a, W() / 2 - (br.left + br.width / 2), 0); break;
       case 'right': move(a, W() - (br.left + br.width), 0); break;
