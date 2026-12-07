@@ -10,7 +10,8 @@
     "start": "electron .",
     "dist:arm64": "electron-builder --win nsis zip --arm64",
     "dist:x64": "electron-builder --win nsis zip --x64",
-    "dist": "electron-builder --win nsis zip --arm64 --x64"
+    "dist": "electron-builder --win nsis zip portable --arm64 --x64",
+    "dist:portable": "electron-builder --win portable --arm64 --x64"
   },
   "devDependencies": {
     "@fontsource/abril-fatface": "^5.3.1",
@@ -88,6 +89,9 @@
         "pt_PT"
       ],
       "language": "2070"
+    },
+    "portable": {
+      "artifactName": "CANJA-${version}-Portatil.${ext}"
     },
     "afterPack": "build/afterPack.js"
   },

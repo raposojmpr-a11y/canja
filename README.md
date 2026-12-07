@@ -15,7 +15,10 @@ Editor de design offline, para Windows (ARM64 e x64). Construído com Electron +
 - Desfazer/refazer, atalhos, gravação automática
 - Exportar PNG (fundo transparente opcional), JPG, SVG e PDF multipágina, em 0,5× a 4×; ficheiros `.jrstudio`
 
-## Instalar
+## Instalar ou usar sem instalação
+
+Para usar o mesmo executável num PC Intel/AMD ou num Surface com Snapdragon, descarrega o artefacto `CANJA-Portatil-Windows`, extrai-o e abre `CANJA-<versão>-Portatil.exe`. A gravação automática fica em `CANJA-dados`, junto ao executável.
+
 No separador **Actions**, abre a execução de «Instalador Windows» e descarrega o artefacto `CANJA-Windows`:
 - `CANJA-<versão>-arm64-Instalador.exe`: instalador para Surface com Snapdragon (ARM64)
 - `CANJA-<versão>-x64-Instalador.exe`: instalador para PCs Intel/AMD
@@ -33,6 +36,7 @@ Para criar uma release com os instaladores: `git tag v1.0.0 && git push --tags`.
 npm install
 npm start
 npm run dist:arm64   # em Windows
+npm run dist:portable # portátil universal para Windows
 ```
 
 ## Atalhos

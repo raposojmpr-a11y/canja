@@ -19,14 +19,20 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
-      - name: Compilar ARM64 e x64 (instalador + portátil)
-        run: npx electron-builder --win nsis zip --arm64 --x64 --publish never
+      - name: Compilar instaladores e versões portáteis para ARM64 e x64
+        run: npm run dist -- --publish never
       - uses: actions/upload-artifact@v7.0.2
         with:
           name: CANJA-Windows
           path: |
-            dist/*.exe
+            dist/*-Instalador.exe
             dist/*.zip
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: CANJA-Portatil-Windows
+          path: dist/*-Portatil.exe
+          if-no-files-found: error
+          compression-level: 0
       - name: Publicar release (só em tags v*)
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v3.0.5

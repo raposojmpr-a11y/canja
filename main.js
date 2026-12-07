@@ -30,6 +30,14 @@ function fileFromArgv(argv) {
   return argv.slice(1).find(a => /\.jrstudio$/i.test(a) && fs.existsSync(a)) || null;
 }
 
+const portableDir = process.env.PORTABLE_EXECUTABLE_DIR;
+// Mantém os dados do portátil junto ao executável e recupera os dados das versões instaladas.
+const userData = path.isAbsolute(portableDir || '')
+  ? path.join(portableDir, 'CANJA-dados')
+  : path.join(app.getPath('appData'), 'JR Studio');
+fs.mkdirSync(userData, { recursive: true });
+app.setPath('userData', userData);
+
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
   app.quit();
@@ -75,10 +83,6 @@ function createWindow() {
 }
 
 app.whenReady().then(() => {
-  // Mantém a localização dos designs recuperáveis das versões anteriores.
-  const userData = path.join(app.getPath('appData'), 'JR Studio');
-  fs.mkdirSync(userData, { recursive: true });
-  app.setPath('userData', userData);
   const initialFile = fileFromArgv(process.argv);
   pendingOpen = initialFile ? offerDesign(initialFile) : null;
   createWindow();
