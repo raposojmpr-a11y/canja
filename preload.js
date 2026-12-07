@@ -1,0 +1,15 @@
+const { contextBridge, ipcRenderer } = require('electron');
+
+contextBridge.exposeInMainWorld('native', {
+  isElectron: true,
+  getPendingOpen: () => ipcRenderer.invoke('get-pending-open'),
+  readPath: p => ipcRenderer.invoke('read-path', p),
+  save: opts => ipcRenderer.invoke('save-dialog', opts),
+  open: () => ipcRenderer.invoke('open-dialog'),
+  chooseFolder: () => ipcRenderer.invoke('choose-folder'),
+  writeInFolder: opts => ipcRenderer.invoke('write-in-folder', opts),
+  autosaveWrite: data => ipcRenderer.invoke('autosave-write', data),
+  autosaveRead: () => ipcRenderer.invoke('autosave-read'),
+  showInFolder: p => ipcRenderer.invoke('show-in-folder', p),
+  onOpenPath: cb => ipcRenderer.on('open-path', (_e, p) => cb(p))
+});

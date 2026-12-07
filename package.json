@@ -1,0 +1,68 @@
+{
+  "name": "jr-studio",
+  "productName": "JR Studio",
+  "version": "1.0.0",
+  "description": "Editor de design tipo Canva, offline, para Windows",
+  "author": "João Raposo",
+  "license": "MIT",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "dist:arm64": "electron-builder --win nsis zip --arm64",
+    "dist:x64": "electron-builder --win nsis zip --x64",
+    "dist": "electron-builder --win nsis zip --arm64 --x64"
+  },
+  "devDependencies": {
+    "electron": "^33.4.11",
+    "electron-builder": "^25.1.8",
+    "fabric": "5.3.0",
+    "jspdf": "2.5.2",
+    "resedit": "^2.0.3"
+  },
+  "build": {
+    "appId": "pt.jraposo.jrstudio",
+    "productName": "JR Studio",
+    "copyright": "© 2026 João Raposo",
+    "files": [
+      "main.js",
+      "preload.js",
+      "app/**/*",
+      "build/icon.png",
+      "!**/*.map"
+    ],
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "fileAssociations": [
+      {
+        "ext": "jrstudio",
+        "name": "Design JR Studio",
+        "description": "Design JR Studio",
+        "icon": "build/icon.ico"
+      }
+    ],
+    "win": {
+      "icon": "build/icon.ico",
+      "artifactName": "JR-Studio-${version}-${arch}.${ext}",
+      "signAndEditExecutable": false
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "JR Studio",
+      "installerLanguages": [
+        "pt_PT"
+      ],
+      "language": "2070"
+    },
+    "afterPack": "build/afterPack.js"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/raposojmpr-a11y/jr-studio.git"
+  }
+}
