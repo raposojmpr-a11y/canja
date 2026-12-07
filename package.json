@@ -91,7 +91,8 @@
       "language": "2070"
     },
     "portable": {
-      "artifactName": "CANJA-${version}-Portatil.${ext}"
+      "artifactName": "CANJA-${version}-Portatil.${ext}",
+      "unpackDirName": false
     },
     "afterPack": "build/afterPack.js"
   },
