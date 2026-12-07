@@ -595,7 +595,7 @@
   }
   async function importFiles(files, at, target) {
     for (const f of files) {
-      if (/\.jrstudio$/i.test(f.name)) { openFromText(await f.text(), null); return; }
+      if (/\.(jrstudio|pdf)$/i.test(f.name)) { await openBrowserFile(f); return; }
       if (f.type === 'image/svg+xml' || /\.svg$/i.test(f.name)) { addSVGFile(await f.text(), at); continue; }
       if (!f.type.startsWith('image/')) continue;
       const url = await downscale(await readFile(f));
@@ -1669,11 +1669,72 @@
     cur = 0;
     openEditor(true);
   }
+  async function openPDF(data, name) {
+    toast('A abrir PDF…', 20000);
+    const { width, height, pages } = await window.readPDFPages(data,
+      (i, total) => toast(`A importar página ${i} de ${total}…`, 20000), storeAsset);
+    doc = { name, width, height, dpi: 96, uploads: [], filePath: null,
+      pages: pages.map(page => ({
+        ...blankPage(),
+        json: JSON.stringify({ objects: [{
+          type: 'image', src: page.src, width: page.width, height: page.height,
+          left: (width - page.width) / 2, top: (height - page.height) / 2,
+          isBgImg: true, selectable: false, evented: false, name: 'Página do PDF'
+        }] })
+      })) };
+    cur = 0;
+    openEditor(true);
+    toast('PDF importado');
+  }
+
+  async function openSVG(text, name) {
+    const { objects, options } = await svgObjects(text);
+    if (!objects?.length) throw new Error('SVG sem elementos');
+    const group = new fabric.Group(objects, options);
+    const bounds = group.getBoundingRect();
+    const scale = Math.min(1, 8000 / bounds.width, 8000 / bounds.height);
+    const width = Math.max(50, Math.ceil(bounds.width * scale)), height = Math.max(50, Math.ceil(bounds.height * scale));
+    group.set({ scaleX: scale, scaleY: scale, name: 'Gráfico SVG' });
+    group.setPositionByOrigin(new fabric.Point((width - bounds.width * scale) / 2, (height - bounds.height * scale) / 2), 'left', 'top');
+    doc = { name, width, height, dpi: 96, uploads: [], filePath: null, pages: [{
+      ...blankPage(), json: JSON.stringify({ objects: [group.toObject(EXTRA)] })
+    }] };
+    cur = 0;
+    openEditor(true);
+  }
+
+  async function openFile(data, filename, filePath = null) {
+    const name = filename.split(/[\\/]/).pop().replace(/\.[^.]*$/, '') || 'Design';
+    try {
+      if (/\.pdf$/i.test(filename)) await openPDF(data, name);
+      else if (/\.svg$/i.test(filename)) await openSVG(data, name);
+      else openFromText(data, filePath);
+    } catch (error) {
+      console.error(error);
+      toast('Não foi possível importar o ficheiro: ' + error.message, 5000);
+    }
+  }
+
+  async function openBrowserFile(file) {
+    await openFile(/\.pdf$/i.test(file.name) ? await file.arrayBuffer() : await file.text(), file.name);
+  }
+
   async function openDesign() {
-    if (native) { const r = await native.open(); if (r) openFromText(r.data, r.path); return; }
-    const inp = document.createElement('input'); inp.type = 'file'; inp.accept = '.jrstudio,.json';
-    inp.onchange = async () => { const f = inp.files[0]; if (f) openFromText(await f.text(), null); };
-    inp.click();
+    if (native) {
+      try {
+        const result = await native.open();
+        if (result) await openFile(result.data, result.path, result.path);
+      } catch (error) {
+        console.error(error);
+        toast('Não foi possível abrir o ficheiro');
+      }
+      return;
+    }
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = '.jrstudio,.json,.pdf,.svg';
+    input.onchange = () => { if (input.files[0]) openBrowserFile(input.files[0]); };
+    input.click();
   }
   function scheduleThumb() {
     clearTimeout(thumbTimer);
@@ -1921,7 +1982,13 @@
     else if (files.length) importFiles(files, point, frame);
   });
   document.addEventListener('dragover', e => e.preventDefault());
-  document.addEventListener('drop', e => e.preventDefault());
+  document.addEventListener('drop', e => {
+    e.preventDefault();
+    if (!$('#home').classList.contains('hidden')) {
+      const file = [...e.dataTransfer.files].find(f => /\.(jrstudio|json|pdf|svg)$/i.test(f.name));
+      if (file) openBrowserFile(file);
+    }
+  });
 
   // ---------- ecrãs ----------
   function openEditor(fromFile) {

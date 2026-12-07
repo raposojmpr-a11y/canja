@@ -143,10 +143,17 @@ ipcMain.handle('write-in-folder', (_e, { folder, name, data, encoding }) => {
 ipcMain.handle('open-dialog', async () => {
   const r = await dialog.showOpenDialog(win, {
     properties: ['openFile'],
-    filters: [{ name: 'Design JR Studio', extensions: ['jrstudio', 'json'] }]
+    filters: [
+      { name: 'Design, PDF ou SVG', extensions: ['jrstudio', 'json', 'pdf', 'svg'] },
+      { name: 'Design JR Studio', extensions: ['jrstudio', 'json'] },
+      { name: 'Documento PDF', extensions: ['pdf'] },
+      { name: 'Gráfico SVG', extensions: ['svg'] }
+    ]
   });
   if (r.canceled || !r.filePaths.length) return null;
   const file = path.resolve(r.filePaths[0]);
+  if (/\.pdf$/i.test(file)) return { path: file, data: Uint8Array.from(fs.readFileSync(file)) };
+  if (/\.svg$/i.test(file)) return { path: file, data: fs.readFileSync(file, 'utf8') };
   if (!/\.(jrstudio|json)$/i.test(file)) throw new Error('Ficheiro não suportado');
   return readDesign(file);
 });
