@@ -574,13 +574,24 @@
       place(img, at);
     }, { crossOrigin: 'anonymous' });
   }
+  function svgObjects(text) {
+    const svg = new DOMParser().parseFromString(text, 'image/svg+xml').documentElement;
+    if (svg.localName !== 'svg') return Promise.resolve({ objects: [], options: {} });
+    for (const image of [...svg.getElementsByTagNameNS('*', 'image')]) {
+      const href = image.getAttribute('href') ?? image.getAttributeNS('http://www.w3.org/1999/xlink', 'href');
+      if (!href || !/^data:/i.test(href.trim())) image.remove();
+      else image.setAttributeNS('http://www.w3.org/1999/xlink', 'xlink:href', href.trim());
+    }
+    return new Promise(resolve => fabric.loadSVGFromString(new XMLSerializer().serializeToString(svg),
+      (objects, options) => resolve({ objects, options })));
+  }
   async function addSVGFile(text, at) {
-    fabric.loadSVGFromString(text, (objs, opts) => {
-      if (!objs || !objs.length) { toast('SVG sem elementos'); return; }
-      const g = fabric.util.groupSVGElements(objs, opts);
-      g.set({ name: 'Gráfico SVG' }); g.scaleToWidth(Math.min(W(), H()) * 0.5);
-      place(g, at);
-    });
+    const { objects, options } = await svgObjects(text);
+    if (!objects?.length) { toast('SVG sem elementos'); return; }
+    const group = fabric.util.groupSVGElements(objects, options);
+    group.set({ name: 'Gráfico SVG' });
+    group.scaleToWidth(Math.min(W(), H()) * 0.5);
+    place(group, at);
   }
   async function importFiles(files, at, target) {
     for (const f of files) {
@@ -1615,11 +1626,18 @@
   }
   function openFromText(text, filePath) {
     let d;
-    try { d = JSON.parse(text); } catch { toast('Ficheiro inválido'); return; }
-    if (!d || !d.width || !Array.isArray(d.pages)) { toast('Este ficheiro não é um design do JR Studio'); return; }
+    try {
+      d = JSON.parse(text, (key, value) => ['__proto__', 'constructor', 'prototype'].includes(key) ? undefined : value);
+    } catch { toast('Ficheiro inválido'); return; }
+    const validSize = value => Number.isInteger(value) && value >= 50 && value <= 8000;
+    if (!d || !validSize(d.width) || !validSize(d.height) || !Array.isArray(d.pages)) {
+      toast('Este ficheiro não é um design válido do JR Studio');
+      return;
+    }
     const importedAssets = new Map();
     const importSource = src => {
-      if (!isAsset(src)) return storeAsset(src);
+      if (isImageData(src)) return storeAsset(src);
+      if (!isAsset(src)) return null;
       const id = src.slice(assetPrefix.length);
       if (!importedAssets.has(id)) {
         const data = Object.hasOwn(d.assets || {}, id) ? d.assets[id] : null;
@@ -1627,13 +1645,25 @@
       }
       return importedAssets.get(id);
     };
-    doc = { name: d.name || 'Design', width: d.width, height: d.height, dpi: [96, 300].includes(d.dpi) ? d.dpi : presetDpi(d.width, d.height), uploads: (d.uploads || []).map(importSource).filter(Boolean), filePath,
+    doc = { name: typeof d.name === 'string' && d.name || 'Design', width: d.width, height: d.height, dpi: [96, 300].includes(d.dpi) ? d.dpi : presetDpi(d.width, d.height), uploads: (Array.isArray(d.uploads) ? d.uploads : []).map(importSource).filter(Boolean), filePath,
       pages: d.pages.map(p => {
-        const c = p && p.canvas !== undefined ? p.canvas : p; // compatível com a versão 1
+        const raw = p && p.canvas !== undefined ? p.canvas : p; // compatível com a versão 1
+        const title = typeof p?.title === 'string' ? p.title : '';
+        if (!raw || typeof raw !== 'object') return { ...blankPage(), title };
+        const c = {};
+        for (const key of ['version', 'objects', 'background', 'backgroundImage', 'overlay', 'overlayImage', 'clipPath']) {
+          if (Object.hasOwn(raw, key)) c[key] = raw[key];
+        }
+        if (!Array.isArray(c.objects)) c.objects = [];
         visitCanvasJSON(c, object => {
-          if (object.type === 'image' && typeof object.src === 'string') object.src = importSource(object.src) || assetPrefix;
+          if (typeof object.type === 'string' && object.type.toLowerCase() === 'image') {
+            object.src = importSource(object.src) || assetPrefix;
+          }
+          if (object.type === 'pattern' && typeof object.source === 'string' && !isImageData(object.source)) {
+            object.source = null;
+          }
         });
-        return { ...blankPage(), json: c ? JSON.stringify(c) : null, title: (p && p.title) || '' };
+        return { ...blankPage(), json: JSON.stringify(c), title };
       }) };
     if (!doc.pages.length) doc.pages.push(blankPage());
     cur = 0;
@@ -1793,7 +1823,8 @@
     flushCommitNow(); savePage(); capturePreview();
     const g = $('#gridPages'); g.innerHTML = '';
     doc.pages.forEach((p, i) => {
-      const b = el('button', i === cur ? 'active' : '', `<img alt=""><span>${i + 1}${p.title ? ' · ' + p.title : ''}</span>`);
+      const b = el('button', i === cur ? 'active' : '', '<img alt=""><span></span>');
+      b.querySelector('span').textContent = `${i + 1}${p.title ? ' · ' + p.title : ''}`;
       b.querySelector('img').src = p.preview || p.thumb || '';
       b.onclick = () => { $('#gridModal').classList.add('hidden'); gotoPage(i); };
       g.appendChild(b);
