@@ -553,47 +553,54 @@
   }
 
   // ---------- recortar ----------
+  // Recorte: as contas são feitas no referencial local da imagem (sem rotação), por isso funciona com imagens
+  // rodadas e viradas. A moldura e a «sombra» da imagem completa têm o mesmo ângulo que a imagem.
+  const rotPt = (x, y, a) => { const c = Math.cos(a), s = Math.sin(a); return { x: x * c - y * s, y: x * s + y * c }; };
   function startCrop(img) {
-    if (!isImage(img)) return;
-    if (img.angle % 360) { toast('Endireita a imagem (rotação 0°) antes de recortar'); return; }
-    const el0 = img.getElement(), iw = el0.naturalWidth || el0.width, ih = el0.naturalHeight || el0.height;
-    const kx = img.scaleX, ky = img.scaleY;
+    if (!isImage(img) || cropCtx) return;
+    if (img.locked) { toast('Elemento bloqueado — desbloqueia-o primeiro'); return; }
+    if (img.skewX || img.skewY) { toast('Não é possível recortar uma imagem inclinada'); return; }
+    const el0 = img._originalElement || img.getElement(), iw = el0.naturalWidth || el0.width, ih = el0.naturalHeight || el0.height;
+    const kx = img.scaleX, ky = img.scaleY, angle = img.angle || 0, rad = fabric.util.degreesToRadians(angle);
     const tl = img.getPointByOrigin('left', 'top');
+    const off = rotPt((img.flipX ? iw - img.cropX - img.width : img.cropX) * kx, (img.flipY ? ih - img.cropY - img.height : img.cropY) * ky, rad);
     suspend++;
     canvas.discardActiveObject();
-    const ghost = new fabric.Image(el0, { left: tl.x - (img.flipX ? iw - img.cropX - img.width : img.cropX) * kx, top: tl.y - (img.flipY ? ih - img.cropY - img.height : img.cropY) * ky,
-      scaleX: kx, scaleY: ky, flipX: img.flipX, flipY: img.flipY, opacity: 0.35, selectable: false, evented: false, isTemp: true, originX: 'left', originY: 'top' });
-    const frame = new fabric.Rect({ left: tl.x, top: tl.y, width: img.width * kx, height: img.height * ky, fill: 'rgba(0,0,0,0)',
+    const ghost = new fabric.Image(img.getElement(), { left: tl.x - off.x, top: tl.y - off.y, angle, scaleX: kx, scaleY: ky, flipX: img.flipX, flipY: img.flipY,
+      opacity: 0.35, selectable: false, evented: false, isTemp: true, originX: 'left', originY: 'top' });
+    const frame = new fabric.Rect({ left: tl.x, top: tl.y, angle, width: img.width * kx, height: img.height * ky, fill: 'rgba(0,0,0,0)',
       stroke: '#ffffff', strokeWidth: 2, strokeDashArray: [6, 4], strokeUniform: true, isTemp: true, lockRotation: true,
       originX: 'left', originY: 'top', cornerStyle: 'circle', hasRotatingPoint: false });
     frame.setControlVisible('mtr', false);
     img.visible = false;
     const idx = canvas.getObjects().indexOf(img);
     canvas.insertAt(ghost, idx); canvas.add(frame);
+    const local = () => rotPt(frame.left - ghost.left, frame.top - ghost.top, -rad);
     const clamp = () => {
-      const gl = ghost.left, gt = ghost.top, gr = gl + iw * kx, gb = gt + ih * ky;
-      let w = frame.width * frame.scaleX, h = frame.height * frame.scaleY;
-      w = Math.min(w, gr - gl); h = Math.min(h, gb - gt);
+      let w = Math.min(frame.width * frame.scaleX, iw * kx), h = Math.min(frame.height * frame.scaleY, ih * ky);
+      w = Math.max(w, 4); h = Math.max(h, 4);
       frame.set({ width: w, height: h, scaleX: 1, scaleY: 1 });
-      frame.left = Math.min(Math.max(frame.left, gl), gr - w);
-      frame.top = Math.min(Math.max(frame.top, gt), gb - h);
+      const d = local();
+      const p = rotPt(Math.min(Math.max(d.x, 0), iw * kx - w), Math.min(Math.max(d.y, 0), ih * ky - h), rad);
+      frame.set({ left: ghost.left + p.x, top: ghost.top + p.y });
       frame.setCoords();
     };
     frame.on('moving', clamp); frame.on('scaling', clamp);
     canvas.setActiveObject(frame); canvas.requestRenderAll();
-    cropCtx = { img, ghost, frame, iw, ih, kx, ky };
+    cropCtx = { img, ghost, frame, iw, ih, kx, ky, local };
     updateCtx(); hideFloatbar();
   }
   function finishCrop(apply) {
     if (!cropCtx) return;
-    const { img, ghost, frame, iw, ih, kx, ky } = cropCtx;
+    const { img, ghost, frame, iw, ih, kx, ky, local } = cropCtx;
     cropCtx = null;
     if (apply) {
-      const w = frame.width * frame.scaleX / kx, h = frame.height * frame.scaleY / ky;
-      let cx = (frame.left - ghost.left) / kx, cy = (frame.top - ghost.top) / ky;
+      const w = Math.min(frame.width * frame.scaleX / kx, iw), h = Math.min(frame.height * frame.scaleY / ky, ih);
+      const d = local();
+      let cx = d.x / kx, cy = d.y / ky;
       if (img.flipX) cx = iw - cx - w;
       if (img.flipY) cy = ih - cy - h;
-      img.set({ cropX: Math.max(0, cx), cropY: Math.max(0, cy), width: Math.min(w, iw), height: Math.min(h, ih) });
+      img.set({ cropX: Math.min(Math.max(0, cx), iw - w), cropY: Math.min(Math.max(0, cy), ih - h), width: w, height: h });
       img.setPositionByOrigin(new fabric.Point(frame.left, frame.top), 'left', 'top');
       if (img.frameShape && img.frameShape !== 'rect') img.clipPath = frameClip(img.frameShape, img.width, img.height);
     }
