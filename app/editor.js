@@ -80,13 +80,22 @@
     return fontLoads.get(key);
   }
   function fontsInJSON(json) {
-    const s = typeof json === 'string' ? json : JSON.stringify(json || {});
-    const out = new Set();
-    const re = /"fontFamily":"([^"]+)"[^{}]*?"fontWeight":"?([\w]+)"?[^{}]*?"fontStyle":"(\w+)"/g;
-    let m; while ((m = re.exec(s))) out.add(`${m[1]}|${m[2] === 'bold' ? 700 : m[2] === 'normal' ? 400 : m[2]}|${m[3]}`);
-    const re2 = /"fontFamily":"([^"]+)"/g;
-    while ((m = re2.exec(s))) { out.add(`${m[1]}|400|normal`); out.add(`${m[1]}|700|normal`); }
-    return [...out].map(k => k.split('|'));
+    const fonts = new Map();
+    function visit(node, inherited = ['Times New Roman', 400, 'normal']) {
+      if (!node || typeof node !== 'object') return;
+      const weight = node.fontWeight ?? inherited[1];
+      const font = [node.fontFamily ?? inherited[0], weight === 'bold' ? 700 : weight === 'normal' ? 400 : weight,
+        node.fontStyle ?? inherited[2]];
+      if (node.fontFamily || node.fontWeight || node.fontStyle || typeof node.text === 'string') {
+        fonts.set(JSON.stringify(font), font);
+      }
+      for (const [key, value] of Object.entries(node)) {
+        if (key === 'styles') visit(value, font);
+        else if (key !== 'path') visit(value, inherited);
+      }
+    }
+    visit(typeof json === 'string' ? JSON.parse(json) : json);
+    return [...fonts.values()];
   }
   const ensureFonts = json => Promise.all(fontsInJSON(json).map(([f, w, st]) => loadFont(f, w, st)));
   async function applyFont(objs, family) {
