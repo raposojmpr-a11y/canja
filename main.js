@@ -4,6 +4,27 @@ const fs = require('fs');
 
 let win;
 let pendingOpen = null;
+const offeredDesigns = new Set();
+const savePaths = new Map();
+const exportFolders = new Set();
+
+function offerDesign(file) {
+  const resolved = path.resolve(file);
+  offeredDesigns.add(resolved);
+  return resolved;
+}
+
+function readDesign(file) {
+  const data = fs.readFileSync(file, 'utf8');
+  savePaths.set(file, fs.realpathSync(file));
+  return { path: file, data };
+}
+
+function httpsURL(value) {
+  const url = new URL(value);
+  if (url.protocol !== 'https:' || url.username || url.password) throw new Error('URL HTTPS inválido');
+  return url;
+}
 
 function fileFromArgv(argv) {
   return argv.slice(1).find(a => /\.jrstudio$/i.test(a) && fs.existsSync(a)) || null;
@@ -18,7 +39,7 @@ if (!gotLock) {
     if (win) {
       if (win.isMinimized()) win.restore();
       win.focus();
-      if (f) win.webContents.send('open-path', f);
+      if (f) win.webContents.send('open-path', offerDesign(f));
     }
   });
 }
@@ -37,16 +58,26 @@ function createWindow() {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
+      sandbox: true,
       spellcheck: true
     }
   });
   win.setMenuBarVisibility(false);
+  const contents = win.webContents;
+  const allowsPermission = (source, permission) => source === contents && ['fullscreen', 'clipboard-sanitized-write'].includes(permission);
+  contents.session.setPermissionRequestHandler((source, permission, callback) => callback(allowsPermission(source, permission)));
+  contents.session.setPermissionCheckHandler(allowsPermission);
+  contents.on('will-navigate', event => event.preventDefault());
+  contents.setWindowOpenHandler(({ url }) => {
+    try { shell.openExternal(httpsURL(url).href).catch(console.error); } catch { /* URL recusado */ }
+    return { action: 'deny' };
+  });
   win.loadFile(path.join(__dirname, 'app', 'index.html'));
-  win.webContents.setWindowOpenHandler(({ url }) => { shell.openExternal(url); return { action: 'deny' }; });
 }
 
 app.whenReady().then(() => {
-  pendingOpen = fileFromArgv(process.argv);
+  const initialFile = fileFromArgv(process.argv);
+  pendingOpen = initialFile ? offerDesign(initialFile) : null;
   createWindow();
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
 });
@@ -58,34 +89,53 @@ const autosavePath = () => path.join(app.getPath('userData'), 'autosave.jrstudio
 ipcMain.handle('get-pending-open', () => {
   const f = pendingOpen; pendingOpen = null;
   if (!f) return null;
-  return { path: f, data: fs.readFileSync(f, 'utf8') };
+  return readOfferedDesign(f);
 });
 
-ipcMain.handle('read-path', (_e, p) => ({ path: p, data: fs.readFileSync(p, 'utf8') }));
+function readOfferedDesign(file) {
+  if (!offeredDesigns.delete(file) || !/\.jrstudio$/i.test(file)) throw new Error('Ficheiro não autorizado');
+  return readDesign(file);
+}
+ipcMain.handle('read-path', (_e, file) => readOfferedDesign(file));
 
 ipcMain.handle('save-dialog', async (_e, { defaultName, filters, data, encoding, filePath }) => {
-  let target = filePath;
+  let target = null;
+  if (savePaths.has(filePath) && fs.existsSync(filePath) && fs.realpathSync(filePath) === savePaths.get(filePath)) {
+    target = filePath;
+  }
   if (!target) {
     const r = await dialog.showSaveDialog(win, {
-      defaultPath: path.join(app.getPath('documents'), defaultName),
+      defaultPath: path.join(app.getPath('documents'), path.basename(defaultName)),
       filters
     });
     if (r.canceled || !r.filePath) return null;
-    target = r.filePath;
+    target = path.resolve(r.filePath);
   }
   if (encoding === 'binary') fs.writeFileSync(target, Buffer.from(data));
   else fs.writeFileSync(target, data, 'utf8');
+  savePaths.set(target, fs.realpathSync(target));
   return target;
 });
 
 ipcMain.handle('choose-folder', async () => {
   const r = await dialog.showOpenDialog(win, { properties: ['openDirectory', 'createDirectory'] });
   if (r.canceled || !r.filePaths.length) return null;
-  return r.filePaths[0];
+  const folder = fs.realpathSync(r.filePaths[0]);
+  exportFolders.add(folder);
+  return folder;
 });
 
 ipcMain.handle('write-in-folder', (_e, { folder, name, data, encoding }) => {
+  if (!exportFolders.has(folder) || fs.realpathSync(folder) !== folder || typeof name !== 'string' ||
+      path.basename(name) !== name || /[\\/:]/.test(name) || !/\.(png|jpg|svg)$/i.test(name)) {
+    throw new Error('Destino de exportação não autorizado');
+  }
   const p = path.join(folder, name);
+  try {
+    if (fs.lstatSync(p).isSymbolicLink()) throw new Error('Destino de exportação inválido');
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+  }
   fs.writeFileSync(p, encoding === 'binary' ? Buffer.from(data) : data, 'utf8');
   return p;
 });
@@ -96,8 +146,9 @@ ipcMain.handle('open-dialog', async () => {
     filters: [{ name: 'Design JR Studio', extensions: ['jrstudio', 'json'] }]
   });
   if (r.canceled || !r.filePaths.length) return null;
-  const p = r.filePaths[0];
-  return { path: p, data: fs.readFileSync(p, 'utf8') };
+  const file = path.resolve(r.filePaths[0]);
+  if (!/\.(jrstudio|json)$/i.test(file)) throw new Error('Ficheiro não suportado');
+  return readDesign(file);
 });
 
 ipcMain.handle('autosave-write', (_e, data) => {
@@ -114,23 +165,46 @@ ipcMain.handle('autosave-write', (_e, data) => {
 ipcMain.handle('autosave-read', () => {
   try { return fs.readFileSync(autosavePath(), 'utf8'); } catch { return null; }
 });
-ipcMain.handle('show-in-folder', (_e, p) => shell.showItemInFolder(p));
 
 // Pedidos à internet feitos no processo principal (evita CORS e mantém o canvas exportável)
-const okUrl = u => /^https:\/\//i.test(u);
-ipcMain.handle('fetch-json', async (_e, url) => {
-  if (!okUrl(url)) throw new Error('URL inválido');
-  const r = await net.fetch(url, { headers: { 'User-Agent': 'JR-Studio/1.0' } });
-  if (!r.ok) throw new Error('HTTP ' + r.status);
-  return r.json();
+const fetchOptions = () => ({
+  headers: { 'User-Agent': 'JR-Studio/1.0' },
+  credentials: 'omit',
+  signal: AbortSignal.timeout(30000)
 });
-ipcMain.handle('fetch-data-url', async (_e, url) => {
-  if (!okUrl(url)) throw new Error('URL inválido');
-  const r = await net.fetch(url, { headers: { 'User-Agent': 'JR-Studio/1.0' } });
-  if (!r.ok) throw new Error('HTTP ' + r.status);
-  const type = (r.headers.get('content-type') || 'image/jpeg').split(';')[0];
-  if (!type.startsWith('image/')) throw new Error('Não é uma imagem');
-  const buf = Buffer.from(await r.arrayBuffer());
-  if (buf.length > 40 * 1024 * 1024) throw new Error('Imagem demasiado grande');
-  return `data:${type};base64,${buf.toString('base64')}`;
+ipcMain.handle('fetch-json', async (_e, value) => {
+  const url = httpsURL(value);
+  if (url.origin !== 'https://api.openverse.org') throw new Error('Serviço não autorizado');
+  const response = await net.fetch(url.href, { ...fetchOptions(), redirect: 'error' });
+  if (!response.ok) throw new Error('HTTP ' + response.status);
+  return response.json();
+});
+
+ipcMain.handle('fetch-data-url', async (_e, value) => {
+  let url = httpsURL(value);
+  const options = { ...fetchOptions(), redirect: 'manual' };
+  const maxBytes = 40 * 1024 * 1024;
+  for (let redirects = 0; redirects <= 5; redirects++) {
+    const response = await net.fetch(url.href, options);
+    const location = response.headers.get('location');
+    if (response.status >= 300 && response.status < 400 && location) {
+      await response.body?.cancel();
+      url = httpsURL(new URL(location, url).href);
+      continue;
+    }
+    const type = (response.headers.get('content-type') || '').split(';')[0].trim();
+    if (!response.ok || !type.startsWith('image/') || Number(response.headers.get('content-length')) > maxBytes || !response.body) {
+      await response.body?.cancel();
+      throw new Error('Imagem indisponível ou demasiado grande');
+    }
+    const chunks = [];
+    let length = 0;
+    for await (const chunk of response.body) {
+      length += chunk.byteLength;
+      if (length > maxBytes) throw new Error('Imagem demasiado grande');
+      chunks.push(chunk);
+    }
+    return `data:${type};base64,${Buffer.concat(chunks, length).toString('base64')}`;
+  }
+  throw new Error('Demasiados redirecionamentos');
 });
