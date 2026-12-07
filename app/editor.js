@@ -951,6 +951,7 @@
   canvas.on('object:modified', e => {
     const o = e.target;
     if (isText(o) && (o.scaleX !== 1 || o.scaleY !== 1) && Math.abs(o.scaleX - o.scaleY) < 0.001) {
+      if (o.curve && o.flatWidth) o.flatWidth *= o.scaleX;
       o.set({ fontSize: o.fontSize * o.scaleY, width: o.width * o.scaleX, scaleX: 1, scaleY: 1 }); o.setCoords();
     }
     updateFloatbar();
@@ -1115,17 +1116,48 @@
       pop.querySelector('#curveI').onchange = () => commit();
     });
   }
+  // Texto curvo. O Fabric 5 só suporta «texto num caminho» em fabric.Text: num Textbox a caixa continua
+  // retangular, as linhas quebram pela largura e o caminho não é reconstruído ao abrir o JSON (rebentava o
+  // render depois de desfazer ou reabrir). Aqui o arco é sempre recalculado a partir de `curve` dentro de
+  // initDimensions, com o comprimento exato do texto, e a caixa passa a acompanhar o arco.
   function setCurve(o, amount) {
-    o.curve = amount;
-    if (!amount) { o.set('path', null); o.initDimensions(); o.setCoords(); return; }
-    const w = Math.max(o.width, o.fontSize * 3), r = w / (Math.abs(amount) / 100 * Math.PI) / 1.2;
-    const sweep = amount > 0 ? 1 : 0, y = amount > 0 ? r : -r;
-    const path = new fabric.Path(`M ${-r} 0 A ${r} ${r} 0 0 ${sweep} ${r} 0`, { visible: false, fill: '', stroke: '' });
-    o.set({ path, pathAlign: 'center', pathSide: amount > 0 ? 'left' : 'right', pathStartOffset: (Math.PI * r - o.width) / 2 > 0 ? (Math.PI * r - measureWidth(o)) / 2 : 0 });
-    void y; o.initDimensions(); o.setCoords();
+    const center = o.getCenterPoint();
+    if (amount && !o.curve) o.flatWidth = o.width;
+    o.curve = amount || 0;
+    if (!amount) { o.path = null; if (o.flatWidth) o.width = o.flatWidth; o.flatWidth = null; }
+    o.initDimensions();
+    o.setPositionByOrigin(center, 'center', 'center');
+    o.setCoords(); o.dirty = true;
   }
-  const measureWidth = o => { try { return o.measureLine(0).width; } catch { return o.width; } };
-  if (!EXTRA.includes('curve')) EXTRA.push('curve');
+  (function patchCurvedTextbox() {
+    const TB = fabric.Textbox.prototype;
+    const initDim = TB.initDimensions, wrap = TB._wrapText;
+    TB._wrapText = function (lines, desiredWidth) { return wrap.call(this, lines, this.curve ? Infinity : desiredWidth); };
+    TB.initDimensions = function () {
+      if (this.__skipDimension) return;
+      if (!this.curve) { if (this.path) this.path = null; return initDim.call(this); }
+      this.path = null;
+      initDim.call(this);
+      const len = Math.max(1, this.calcTextWidth());
+      const theta = Math.min(Math.abs(this.curve), 100) / 100 * 1.8 * Math.PI, r = len / theta;
+      const s = Math.sin(theta / 2) * r, cy = Math.cos(theta / 2) * r, up = this.curve > 0;
+      const d = `M ${-s} ${up ? -cy : cy} A ${r} ${r} 0 ${theta > Math.PI ? 1 : 0} ${up ? 1 : 0} ${s} ${up ? -cy : cy}`;
+      this.path = new fabric.Path(d, { visible: false, fill: '', stroke: '' });
+      this.pathAlign = 'center'; this.pathSide = 'left'; this.pathStartOffset = 0; // sem set(): evita recursão
+      this.setPathInfo(); this._clearCache();
+      this.calcTextWidth();                      // posiciona os carateres no arco
+      this.width = this.path.width; this.height = this.path.height;
+      this.padding = this.getHeightOfLine(0) / 2; // a seleção inclui a altura das letras
+    };
+    // ao abrir, o caminho é recriado a partir de `curve`; nunca confiar no `path` gravado
+    const fromObject = fabric.Textbox.fromObject;
+    fabric.Textbox.fromObject = (object, callback) => {
+      const copy = Object.assign({}, object); delete copy.path;
+      if (!copy.curve) copy.padding = 0;
+      return fromObject(copy, callback);
+    };
+  })();
+  if (!EXTRA.includes('curve')) EXTRA.push('curve', 'flatWidth');
 
   // editar imagem
   const FILTERS = [
