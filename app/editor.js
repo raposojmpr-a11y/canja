@@ -28,6 +28,55 @@
   });
   fabric.Textbox.prototype._controlsVisibility = { mt: false, mb: false };
 
+  // ---------- recursos de imagem ----------
+  const assets = new Map(), elementAssets = new WeakMap();
+  const assetPrefix = 'jrasset:';
+  const isImageData = src => typeof src === 'string' && /^data:image\//i.test(src);
+  const isAsset = src => typeof src === 'string' && src.startsWith(assetPrefix);
+  const assetURL = src => isAsset(src) ? assets.get(src.slice(assetPrefix.length)) : src;
+
+  function storeAsset(src) {
+    if (!isImageData(src) || src.length < 4096) return src;
+    let hash = 2166136261;
+    for (let i = 0; i < src.length; i++) hash = Math.imul(hash ^ src.charCodeAt(i), 16777619);
+    const base = (hash >>> 0).toString(36) + '-' + src.length.toString(36);
+    let id = base, collision = 0;
+    while (assets.has(id) && assets.get(id) !== src) id = base + '-' + ++collision;
+    assets.set(id, src);
+    return assetPrefix + id;
+  }
+
+  const imageToObject = fabric.Image.prototype.toObject;
+  fabric.Image.prototype.toObject = function (properties) {
+    const object = imageToObject.call(this, properties);
+    const element = this._originalElement;
+    if (element && isImageData(object.src) && object.src.length >= 4096) {
+      let entry = elementAssets.get(element);
+      if (entry?.src !== object.src) {
+        entry = { src: object.src, ref: storeAsset(object.src) };
+        elementAssets.set(element, entry);
+      }
+      object.src = entry.ref;
+    }
+    return object;
+  };
+  const loadImage = fabric.util.loadImage;
+  fabric.util.loadImage = function (src, callback, context, crossOrigin) {
+    const url = assetURL(src);
+    if (isAsset(src) && !url) {
+      callback?.call(context, null, true);
+      return;
+    }
+    return loadImage.call(this, url, callback, context, crossOrigin);
+  };
+
+  function visitCanvasJSON(value, visit) {
+    if (value && typeof value === 'object') {
+      visit(value);
+      Object.values(value).forEach(child => visitCanvasJSON(child, visit));
+    }
+  }
+
   // ---------- estado ----------
   let doc = null;            // { name, width, height, pages:[{json,thumb,title,preview,previewZoom}], uploads:[], filePath }
   let cur = 0, zoom = 1;
@@ -539,7 +588,7 @@
       if (f.type === 'image/svg+xml' || /\.svg$/i.test(f.name)) { addSVGFile(await f.text(), at); continue; }
       if (!f.type.startsWith('image/')) continue;
       const url = await downscale(await readFile(f));
-      doc.uploads.unshift(url); if (doc.uploads.length > 60) doc.uploads.pop();
+      doc.uploads.unshift(storeAsset(url)); if (doc.uploads.length > 60) doc.uploads.pop();
       renderUploads();
       addImage(url, at, f.name.replace(/\.[^.]+$/, ''), target);
     }
@@ -835,7 +884,7 @@
         const data = native && native.fetchDataURL ? await native.fetchDataURL(u) : await fetchAsDataURL(u);
         if (!data) continue;
         const url = await downscale(data);
-        doc.uploads.unshift(url); renderUploads();
+        doc.uploads.unshift(storeAsset(url)); renderUploads();
         addImage(url, null, name); toast('Fotografia adicionada'); return;
       } catch { /* tenta a seguinte */ }
     }
@@ -916,7 +965,7 @@
   }
   function renderUploads() {
     const g = $('#uploadGrid'); g.innerHTML = '';
-    (doc.uploads || []).forEach(u => { const i = el('img'); i.src = u; i.onclick = () => addImage(u); g.appendChild(i); });
+    (doc.uploads || []).forEach(u => { const i = el('img'); i.src = assetURL(u); i.onclick = () => addImage(u); g.appendChild(i); });
     if (!(doc.uploads || []).length) g.innerHTML = '<p class="muted small">Ainda não carregaste imagens neste design.</p>';
   }
 
@@ -1531,13 +1580,26 @@
   $('#fontPanelClose').onclick = () => $('#fontPanel').classList.add('hidden');
 
   // ---------- guardar / abrir ----------
-  function serialize() {
+  function designPayload() {
     flushCommitNow(); savePage();
-    return JSON.stringify({
-      app: 'JR Studio', version: 2, name: doc.name, width: W(), height: H(), dpi: doc.dpi,
-      pages: doc.pages.map(p => ({ title: p.title || '', canvas: p.json ? JSON.parse(p.json) : null })), uploads: doc.uploads || []
+    const resources = {};
+    const includeAsset = src => {
+      if (!isAsset(src)) return;
+      const id = src.slice(assetPrefix.length);
+      if (assets.has(id)) resources[id] = assets.get(id);
+    };
+    const pages = doc.pages.map(p => {
+      const canvas = p.json ? JSON.parse(p.json) : null;
+      visitCanvasJSON(canvas, object => includeAsset(object.src));
+      return { title: p.title || '', canvas };
     });
+    doc.uploads.forEach(includeAsset);
+    return {
+      app: 'JR Studio', version: 3, name: doc.name, width: W(), height: H(), dpi: doc.dpi,
+      pages, uploads: doc.uploads, assets: resources
+    };
   }
+  function serialize() { return JSON.stringify(designPayload()); }
   async function saveDesign(saveAs) {
     if (cropCtx) finishCrop(true);
     const data = serialize();
@@ -1550,9 +1612,22 @@
     let d;
     try { d = JSON.parse(text); } catch { toast('Ficheiro inválido'); return; }
     if (!d || !d.width || !Array.isArray(d.pages)) { toast('Este ficheiro não é um design do JR Studio'); return; }
-    doc = { name: d.name || 'Design', width: d.width, height: d.height, dpi: [96, 300].includes(d.dpi) ? d.dpi : presetDpi(d.width, d.height), uploads: d.uploads || [], filePath,
+    const importedAssets = new Map();
+    const importSource = src => {
+      if (!isAsset(src)) return storeAsset(src);
+      const id = src.slice(assetPrefix.length);
+      if (!importedAssets.has(id)) {
+        const data = Object.hasOwn(d.assets || {}, id) ? d.assets[id] : null;
+        importedAssets.set(id, isImageData(data) ? storeAsset(data) : null);
+      }
+      return importedAssets.get(id);
+    };
+    doc = { name: d.name || 'Design', width: d.width, height: d.height, dpi: [96, 300].includes(d.dpi) ? d.dpi : presetDpi(d.width, d.height), uploads: (d.uploads || []).map(importSource).filter(Boolean), filePath,
       pages: d.pages.map(p => {
         const c = p && p.canvas !== undefined ? p.canvas : p; // compatível com a versão 1
+        visitCanvasJSON(c, object => {
+          if (object.type === 'image' && typeof object.src === 'string') object.src = importSource(object.src) || assetPrefix;
+        });
         return { ...blankPage(), json: c ? JSON.stringify(c) : null, title: (p && p.title) || '' };
       }) };
     if (!doc.pages.length) doc.pages.push(blankPage());
@@ -1577,7 +1652,7 @@
     autosaveTimer = setTimeout(async () => {
       if (!doc || cropCtx) return;
       try {
-        const payload = JSON.parse(serialize());
+        const payload = designPayload();
         payload.filePath = doc.filePath; payload.thumb = doc.pages[0].thumb; payload.savedAt = Date.now();
         const s = JSON.stringify(payload);
         if (native) await native.autosaveWrite(s); else { try { localStorage.setItem('jrstudio-autosave', s); } catch { /* */ } }

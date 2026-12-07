@@ -100,7 +100,17 @@ ipcMain.handle('open-dialog', async () => {
   return { path: p, data: fs.readFileSync(p, 'utf8') };
 });
 
-ipcMain.handle('autosave-write', (_e, data) => { fs.writeFileSync(autosavePath(), data, 'utf8'); return true; });
+ipcMain.handle('autosave-write', (_e, data) => {
+  const target = autosavePath();
+  const temporary = target + '.tmp';
+  try {
+    fs.writeFileSync(temporary, data, 'utf8');
+    fs.renameSync(temporary, target);
+    return true;
+  } finally {
+    if (fs.existsSync(temporary)) fs.rmSync(temporary, { force: true });
+  }
+});
 ipcMain.handle('autosave-read', () => {
   try { return fs.readFileSync(autosavePath(), 'utf8'); } catch { return null; }
 });
