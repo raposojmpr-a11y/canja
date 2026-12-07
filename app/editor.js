@@ -254,7 +254,7 @@
   const pagesCol = $('#pagesCol');
   function buildPages() {
     pagesCol.innerHTML = '';
-    const pw = Math.round(W() * zoom), ph = Math.round(H() * zoom);
+    const pw = canvas.getWidth(), ph = canvas.getHeight();
     doc.pages.forEach((p, i) => {
       const block = el('div', 'page-block' + (i === cur ? ' active' : ''));
       block.style.width = Math.max(pw, 300) + 'px';
@@ -345,9 +345,14 @@
   }
 
   // ---------- zoom ----------
+  const pixelScaleLimit = (width, height, area, side = 16384) =>
+    Math.min(side / width, side / height, Math.sqrt(area / (width * height)));
   function setZoom(z, keep) {
-    zoom = Math.min(4, Math.max(0.05, z));
-    canvas.setDimensions({ width: Math.round(W() * zoom), height: Math.round(H() * zoom) });
+    const dpr = Math.max(1, fabric.devicePixelRatio || 1);
+    zoom = Math.min(4, pixelScaleLimit(W() * dpr, H() * dpr, 50e6), Math.max(0.05, z));
+    const width = Math.floor(W() * zoom), height = Math.floor(H() * zoom);
+    canvas.enableRetinaScaling = width * height * dpr ** 2 <= 16e6;
+    canvas.setDimensions({ width, height });
     canvas.setZoom(zoom);
     $('#zoomLabel').textContent = Math.round(zoom * 100) + '%';
     $('#zoomRange').value = Math.round(zoom * 100);
