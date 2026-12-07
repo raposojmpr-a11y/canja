@@ -53,7 +53,7 @@ function createWindow() {
     title: 'JR Studio',
     backgroundColor: '#f4f5f9',
     autoHideMenuBar: true,
-    icon: path.join(__dirname, 'build', 'icon.png'),
+    icon: path.join(__dirname, 'app', 'assets', 'jr-icon.png'),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -76,6 +76,10 @@ function createWindow() {
 }
 
 app.whenReady().then(() => {
+  // Mantém a localização dos designs recuperáveis das versões anteriores.
+  const userData = path.join(app.getPath('appData'), 'JR Studio');
+  fs.mkdirSync(userData, { recursive: true });
+  app.setPath('userData', userData);
   const initialFile = fileFromArgv(process.argv);
   pendingOpen = initialFile ? offerDesign(initialFile) : null;
   createWindow();

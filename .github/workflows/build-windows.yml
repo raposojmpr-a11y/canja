@@ -23,7 +23,7 @@ jobs:
         run: npx electron-builder --win nsis zip --arm64 --x64 --publish never
       - uses: actions/upload-artifact@v7.0.2
         with:
-          name: JR-Studio-Windows
+          name: CANJA-Windows
           path: |
             dist/*.exe
             dist/*.zip

@@ -16,12 +16,17 @@ Editor de design offline, para Windows (ARM64 e x64). Construído com Electron +
 - Exportar PNG (fundo transparente opcional), JPG, SVG e PDF multipágina, em 0,5× a 4×; ficheiros `.jrstudio`
 
 ## Instalar
-Na aba **Actions** → última execução de «Instalador Windows» → artefacto `JR-Studio-Windows`:
-- `JR-Studio-<versão>-arm64.exe`: instalador para Surface com Snapdragon (ARM64)
-- `JR-Studio-<versão>-x64.exe`: instalador para PCs Intel/AMD
-- `.zip`: versão portátil (descompactar e correr `JR Studio.exe`)
+No separador **Actions**, abre a execução de «Instalador Windows» e descarrega o artefacto `CANJA-Windows`:
+- `CANJA-<versão>-arm64-Instalador.exe`: instalador para Surface com Snapdragon (ARM64)
+- `CANJA-<versão>-x64-Instalador.exe`: instalador para PCs Intel/AMD
+- `.zip`: versão portátil (descompactar e correr `CANJA.exe`)
 
 Para criar uma release com os instaladores: `git tag v1.0.0 && git push --tags`.
+
+## Importar ficheiros
+
+- Para abrir um PDF exportado do Canva, escolhe **Abrir ficheiro** e seleciona o PDF. Cada página é importada como fundo, sobre o qual podes acrescentar elementos.
+- Podes abrir um SVG como design ou arrastá-lo para um design aberto. As formas vetoriais suportadas pelo Fabric.js ficam disponíveis para edição.
 
 ## Desenvolvimento
 ```
