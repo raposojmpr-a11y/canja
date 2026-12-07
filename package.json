@@ -74,6 +74,7 @@
       }
     ],
     "win": {
+      "icon": "build/icon.ico",
       "artifactName": "CANJA-${version}-${arch}.${ext}",
       "signAndEditExecutable": false
     },

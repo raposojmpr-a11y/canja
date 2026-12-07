@@ -59,6 +59,7 @@ function createWindow() {
     minWidth: 1000,
     minHeight: 640,
     title: 'CANJA',
+    icon: path.join(__dirname, 'app', 'assets', 'canja-icon.png'),
     backgroundColor: '#f4f5f9',
     autoHideMenuBar: true,
     webPreferences: {
