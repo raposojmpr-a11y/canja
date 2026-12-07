@@ -37,6 +37,7 @@
   let undoStack = [], redoStack = [];
   let clipboard = null, styleClip = null;
   let commitTimer = null, autosaveTimer = null, thumbTimer = null, previewTimer = null;
+  let previewSequence = 0;
   let guides = [];
   let cropCtx = null;
   let drawMode = null;
@@ -253,6 +254,7 @@
   // ---------- páginas empilhadas ----------
   const pagesCol = $('#pagesCol');
   function buildPages() {
+    const sequence = ++previewSequence;
     pagesCol.innerHTML = '';
     const pw = canvas.getWidth(), ph = canvas.getHeight();
     doc.pages.forEach((p, i) => {
@@ -287,29 +289,39 @@
     paintIcons(pagesCol);
     canvas.calcOffset();
     $('#pageCounter').textContent = `${cur + 1} / ${doc.pages.length}`;
-    schedulePreviews();
+    schedulePreviews(sequence);
   }
-  function schedulePreviews() {
+  const previewScale = () => Math.min(zoom * (window.devicePixelRatio || 1), 2, pixelScaleLimit(W(), H(), 2.5e6));
+  const previewIsCurrent = (page, mult) => page.preview && page.previewJSON === page.json &&
+    Math.max(page.previewZoom / mult, mult / page.previewZoom) <= 1.25;
+
+  function schedulePreviews(sequence) {
     clearTimeout(previewTimer);
+    const design = doc, mult = previewScale();
     previewTimer = setTimeout(async () => {
-      const mult = Math.min(zoom * (window.devicePixelRatio || 1), 2);
-      for (let i = 0; i < doc.pages.length; i++) {
-        if (i === cur) continue;
-        const p = doc.pages[i];
-        if (p.preview && p.previewZoom === mult) continue;
-        p.preview = await renderJSONToURL(p.json, mult, 'jpeg', 0.85); p.previewZoom = mult;
-        const img = pagesCol.children[i] && pagesCol.children[i].querySelector('.page-surface>img');
-        if (img) img.src = p.preview;
+      for (const [i, p] of design.pages.entries()) {
+        if (sequence !== previewSequence) return;
+        if (i === cur || previewIsCurrent(p, mult)) continue;
+        const json = p.json;
+        try {
+          const preview = await renderJSONToURL(json, mult, 'jpeg', 0.85);
+          if (sequence !== previewSequence) return;
+          if (p.json !== json) continue;
+          Object.assign(p, { preview, previewZoom: mult, previewJSON: json });
+          const img = pagesCol.children[i]?.querySelector('.page-surface>img');
+          if (img) img.src = preview;
+        } catch (error) { console.warn('Pré-visualização', error); }
       }
     }, 120);
   }
   function capturePreview() {
     if (loading) return;
+    const page = doc.pages[cur], mult = previewScale();
+    if (previewIsCurrent(page, mult)) return;
     try {
       canvas.discardActiveObject();
-      const mult = Math.min(zoom * (window.devicePixelRatio || 1), 2);
-      doc.pages[cur].preview = canvas.toDataURL({ format: 'jpeg', quality: 0.85, multiplier: mult / zoom });
-      doc.pages[cur].previewZoom = mult;
+      const preview = canvas.toDataURL({ format: 'jpeg', quality: 0.85, multiplier: mult / zoom });
+      Object.assign(page, { preview, previewZoom: mult, previewJSON: page.json });
     } catch { /* imagem externa */ }
   }
   function gotoPage(i, cb) {
