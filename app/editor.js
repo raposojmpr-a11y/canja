@@ -636,6 +636,7 @@
     const iw = element.naturalWidth || element.width, ih = element.naturalHeight || element.height;
     const k = Math.max(fw / iw, fh / ih), w = fw / k, h = fh / k;
     const center = target.getCenterPoint();
+    target.set({ filters: [], filterPreset: 'none', adjust: {} });
     target.setElement(element);
     target.set({ cropX: (iw - w) / 2, cropY: (ih - h) / 2, width: w, height: h, scaleX: k, scaleY: k, filters: [] });
     target.setPositionByOrigin(center, 'center', 'center');
@@ -965,7 +966,11 @@
   }
   function renderUploads() {
     const g = $('#uploadGrid'); g.innerHTML = '';
-    (doc.uploads || []).forEach(u => { const i = el('img'); i.src = assetURL(u); i.onclick = () => addImage(u); g.appendChild(i); });
+    (doc.uploads || []).forEach(u => { const i = el('img'); i.src = assetURL(u); i.onclick = () => addImage(u);
+      i.ondragstart = event => {
+        event.dataTransfer.setData('text/uri-list', i.src);
+        event.dataTransfer.effectAllowed = 'copy';
+      }; g.appendChild(i); });
     if (!(doc.uploads || []).length) g.innerHTML = '<p class="muted small">Ainda não carregaste imagens neste design.</p>';
   }
 
@@ -1854,7 +1859,11 @@
     const files = [...cd.files].filter(f => f.type.startsWith('image/'));
     if (files.length) { e.preventDefault(); importFiles(files); return; }
     const txt = cd.getData('text/plain');
-    if (txt === CLIP_MARK && clipboard) { e.preventDefault(); pasteClone(clipboard); return; }
+    if (txt === CLIP_MARK) {
+      e.preventDefault();
+      if (clipboard) pasteClone(clipboard);
+      return;
+    }
     if (txt && txt.trim()) {
       e.preventDefault();
       if (/^\s*<svg[\s>]/i.test(txt)) { addSVGFile(txt); return; }
@@ -1872,9 +1881,13 @@
     const inside = p.x >= 0 && p.y >= 0 && p.x <= W() && p.y <= H();
     const shape = e.dataTransfer.getData('text/jr-shape');
     if (shape) { const s = JSON.parse(shape); const def = (s.list === 'lines' ? D.lines : D.shapes).find(x => x.name === s.name); if (def) addShape(def, inside ? p : null); return; }
-    const files = [...e.dataTransfer.files]; if (!files.length) return;
+    const files = [...e.dataTransfer.files];
     const target = inside ? canvas.findTarget(e, false) : null;
-    importFiles(files, inside ? p : null, target && target.frameShape ? target : null);
+    const frame = target?.frameShape ? target : null;
+    const point = inside ? p : null;
+    const uri = e.dataTransfer.getData('text/uri-list').split(/\r?\n/).map(line => line.trim()).find(isImageData);
+    if (uri) addImage(uri, point, null, frame);
+    else if (files.length) importFiles(files, point, frame);
   });
   document.addEventListener('dragover', e => e.preventDefault());
   document.addEventListener('drop', e => e.preventDefault());
