@@ -32,6 +32,7 @@
   let doc = null;            // { name, width, height, pages:[{json,thumb,title,preview,previewZoom}], uploads:[], filePath }
   let cur = 0, zoom = 1;
   let loading = false, suspend = 0;
+  let loadQueue = Promise.resolve(), loadSequence = 0;
   let state = null;
   let undoStack = [], redoStack = [];
   let clipboard = null, styleClip = null;
@@ -173,22 +174,39 @@
     return JSON.stringify(j);
   }
 
-  async function loadJSON(json, cb) {
+  function loadJSON(json, cb) {
+    const sequence = ++loadSequence;
     loading = true;
-    canvas.discardActiveObject();
-    const done = () => {
+    state = json;
+    savePage();
+    updateUndoButtons();
+    loadQueue = loadQueue.then(async () => {
+      if (sequence !== loadSequence) return;
+      if (json) await ensureFonts(json);
+      if (sequence !== loadSequence) return;
+      canvas.discardActiveObject();
+      if (json) {
+        await new Promise(resolve => canvas.loadFromJSON(json, resolve));
+      } else {
+        canvas.clear();
+        canvas.backgroundColor = '#ffffff';
+      }
+      if (sequence !== loadSequence) return;
       ensureBg();
       canvas.getObjects().forEach(o => { if (o.locked) applyLock(o, true); });
       canvas.requestRenderAll();
-      loading = false;
       state = snapshot();
-      cb && cb();
-    };
-    if (!json) { canvas.clear(); canvas.backgroundColor = '#ffffff'; done(); return; }
-    await ensureFonts(json);
-    canvas.loadFromJSON(json, done);
+      loading = false;
+      cb?.();
+    }).catch(error => {
+      console.error(error);
+      if (sequence !== loadSequence) return;
+      loading = false;
+      toast('Não foi possível carregar a página');
+    });
+    return loadQueue;
   }
-  function savePage() { if (doc) doc.pages[cur].json = state || snapshot(); }
+  function savePage() { if (doc) doc.pages[cur].json = state; }
 
   // ---------- histórico ----------
   function commit() {
@@ -286,6 +304,7 @@
     }, 120);
   }
   function capturePreview() {
+    if (loading) return;
     try {
       canvas.discardActiveObject();
       const mult = Math.min(zoom * (window.devicePixelRatio || 1), 2);
@@ -299,7 +318,7 @@
     flushCommitNow(); savePage(); capturePreview();
     cur = Math.max(0, Math.min(doc.pages.length - 1, i));
     undoStack = []; redoStack = [];
-    loadJSON(doc.pages[cur].json, () => {
+    return loadJSON(doc.pages[cur].json, () => {
       savePage(); buildPages(); updateUndoButtons(); refreshLayers(); updateCtx(); scheduleThumb(); updateBgDot();
       const blk = pagesCol.children[cur]; if (blk) blk.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
       cb && cb();
@@ -308,6 +327,7 @@
   function pageAction(a, i) {
     flushCommitNow(); savePage(); capturePreview();
     const P = doc.pages;
+    if ((a === 'add' || a === 'dup') && i < cur) cur++;
     if (a === 'add') { P.splice(i + 1, 0, blankPage()); gotoPage(i + 1, () => {}); }
     else if (a === 'dup') { const p = P[i]; P.splice(i + 1, 0, { ...p, title: p.title ? p.title + ' (cópia)' : '' }); gotoPage(i + 1, () => {}); }
     else if (a === 'del') {
@@ -1511,7 +1531,7 @@
   function scheduleThumb() {
     clearTimeout(thumbTimer);
     thumbTimer = setTimeout(() => {
-      if (!doc) return;
+      if (!doc || loading) return;
       try { doc.pages[cur].thumb = canvas.toDataURL({ format: 'jpeg', quality: 0.7, multiplier: 200 / (Math.max(W(), H()) * zoom) }); } catch { /* */ }
     }, 400);
   }
@@ -1640,6 +1660,7 @@
     doc.width = nw; doc.height = nh;
     $('#resizeModal').classList.add('hidden');
     tplKey = '';
+    state = doc.pages[cur].json;
     gotoPage(cur, () => { fit(); renderTemplateThumbs(); scheduleAutosave(); toast(`Redimensionado para ${nw} × ${nh} px`); });
   }
   $('#btnResize').onclick = openResize;
@@ -1746,11 +1767,11 @@
   function openEditor(fromFile) {
     $('#home').classList.add('hidden'); $('#editor').classList.remove('hidden');
     $('#docName').value = doc.name;
-    undoStack = []; redoStack = []; state = null; tplKey = '';
+    undoStack = []; redoStack = []; tplKey = '';
+    fit(); renderUploads(); renderTemplateThumbs();
     loadJSON(doc.pages[cur].json, () => {
       savePage();
-      fit(); renderUploads(); updateUndoButtons(); updateCtx(); refreshLayers(); updateBgDot();
-      renderTemplateThumbs();
+      updateUndoButtons(); updateCtx(); refreshLayers(); updateBgDot();
       $('#saveState').textContent = fromFile ? 'Aberto' : '';
       scheduleThumb(); scheduleAutosave();
     });
