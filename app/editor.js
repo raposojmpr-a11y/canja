@@ -1,60 +1,137 @@
-/* JR Studio — editor de design (Fabric.js 5) */
+/* JR Studio — editor de design (Fabric.js 5.3)
+ * Partes inspiradas no vue-fabric-editor (MIT, © 2022 秦少卫): controlos ao estilo Canva,
+ * guias de alinhamento entre objetos, molduras/recorte de imagens e menu de contexto. */
 (function () {
   'use strict';
   const $ = s => document.querySelector(s);
   const $$ = s => [...document.querySelectorAll(s)];
   const D = window.JRDATA;
+  const UI = window.UI_ICONS || {};
   const native = window.native || null;
-  const EXTRA = ['id', 'name', 'locked', 'isBg', 'isBgImg', 'selectable', 'evented', 'hasControls',
-    'lockMovementX', 'lockMovementY', 'lockRotation', 'lockScalingX', 'lockScalingY', 'editable', 'hoverCursor'];
+  const EXTRA = ['id', 'name', 'locked', 'isBg', 'isBgImg', 'isTemp', 'isIcon', 'frameShape', 'selectable', 'evented', 'hasControls',
+    'lockMovementX', 'lockMovementY', 'lockRotation', 'lockScalingX', 'lockScalingY', 'editable', 'hoverCursor', 'effect'];
   const CLIP_MARK = '__JRSTUDIO_CLIP__';
   const MAX_IMG = 2560;
+  const BUNDLED = new Set(D.bundled.map(f => f.family));
+  const DEFAULT_FONT = 'Montserrat';
+
+  const svgIcon = (name, extra = '') => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" ${extra}>${UI[name] || ''}</svg>`;
+  const paintIcons = (root = document) => root.querySelectorAll('i[data-ic]').forEach(i => { if (!i.firstChild) i.innerHTML = svgIcon(i.dataset.ic); });
+  const setIcon = (el, name) => { const i = el.querySelector('i[data-ic]'); if (i) { i.dataset.ic = name; i.innerHTML = svgIcon(name); } };
+  paintIcons();
 
   fabric.enableGLFiltering = false;
+  fabric.Object.NUM_FRACTION_DIGITS = 4;
   fabric.Object.prototype.set({
-    transparentCorners: false, cornerColor: '#ffffff', cornerStrokeColor: '#6c3cf0', borderColor: '#6c3cf0',
-    cornerSize: 11, cornerStyle: 'circle', borderScaleFactor: 1.5, padding: 2
+    transparentCorners: false, cornerColor: '#ffffff', cornerStrokeColor: '#c2c5cc', borderColor: '#8b3dff',
+    cornerSize: 12, cornerStyle: 'circle', borderScaleFactor: 2, padding: 0, borderOpacityWhenMoving: 0.8
   });
+  fabric.Textbox.prototype._controlsVisibility = { mt: false, mb: false };
 
   // ---------- estado ----------
-  let doc = null;            // { name, width, height, pages:[{json,thumb}], uploads:[], filePath }
-  let cur = 0;
-  let zoom = 1;
-  let loading = false;
-  let state = null;          // snapshot JSON (string) da página atual
+  let doc = null;            // { name, width, height, pages:[{json,thumb,title,preview,previewZoom}], uploads:[], filePath }
+  let cur = 0, zoom = 1;
+  let loading = false, suspend = 0;
+  let state = null;
   let undoStack = [], redoStack = [];
-  let clipboard = null;
-  let commitTimer = null, autosaveTimer = null, thumbTimer = null;
-  let guides = { v: false, h: false };
+  let clipboard = null, styleClip = null;
+  let commitTimer = null, autosaveTimer = null, thumbTimer = null, previewTimer = null;
+  let guides = [];
+  let cropCtx = null;
+  let drawMode = null;
 
-  const canvas = new fabric.Canvas('c', {
-    preserveObjectStacking: true, backgroundColor: '#ffffff', stopContextMenu: true,
-    selectionColor: 'rgba(108,60,240,0.08)', selectionBorderColor: '#6c3cf0', selectionLineWidth: 1
+  const canvas = new fabric.Canvas(document.createElement('canvas'), {
+    preserveObjectStacking: true, backgroundColor: '#ffffff', stopContextMenu: true, fireRightClick: true,
+    selectionColor: 'rgba(139,61,255,0.08)', selectionBorderColor: '#8b3dff', selectionLineWidth: 1, targetFindTolerance: 4
   });
 
   // ---------- util ----------
   const uid = () => Math.random().toString(36).slice(2, 10);
   const W = () => doc.width, H = () => doc.height;
   const S = () => Math.min(W(), H()) / 1000;
+  const el = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e; };
+  const norm = s => (s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').trim();
   function toast(msg, ms = 2400) {
     const t = $('#toast'); t.textContent = msg; t.classList.remove('hidden');
     clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.add('hidden'), ms);
   }
   function hex(c) {
-    if (!c || typeof c !== 'string' || c === 'transparent') return '#000000';
-    try { return '#' + new fabric.Color(c).toHex(); } catch { return '#000000'; }
+    if (!c || typeof c !== 'string' || c === 'transparent') return null;
+    try { const col = new fabric.Color(c); return col.getAlpha() === 0 ? null : '#' + col.toHex().toLowerCase(); } catch { return null; }
   }
+  const cssFill = f => !f ? 'transparent' : typeof f === 'string' ? f
+    : f.colorStops ? `linear-gradient(135deg,${f.colorStops.map(s => s.color).join(',')})` : '#fff';
   const isText = o => o && /^(textbox|i-text|text)$/.test(o.type);
   const isImage = o => o && o.type === 'image';
-  const isShape = o => o && !isText(o) && !isImage(o) && !/^(group|activeSelection)$/.test(o.type);
-  const userObjects = () => canvas.getObjects().filter(o => !o.isBg && !o.isBgImg);
+  const isLineish = o => o && (o.type === 'line' || (o.type === 'path' && !o.fill && o.stroke));
+  const isIcon = o => o && o.isIcon;
+  const isShape = o => o && !isText(o) && !isImage(o) && !/^(group|activeSelection)$/.test(o.type) || isIcon(o);
+  const userObjects = () => canvas.getObjects().filter(o => !o.isBg && !o.isBgImg && !o.isTemp);
   const safeName = n => (n || 'design').replace(/[^\p{L}\p{N} ._-]+/gu, '').trim() || 'design';
+
+  // ---------- fontes ----------
+  const fontLoads = new Map();
+  function loadFont(family, weight = 400, style = 'normal') {
+    if (!BUNDLED.has(family)) return Promise.resolve();
+    const key = `${family}|${weight}|${style}`;
+    if (!fontLoads.has(key)) fontLoads.set(key, document.fonts.load(`${style} ${weight} 40px "${family}"`).catch(() => {}));
+    return fontLoads.get(key);
+  }
+  function fontsInJSON(json) {
+    const s = typeof json === 'string' ? json : JSON.stringify(json || {});
+    const out = new Set();
+    const re = /"fontFamily":"([^"]+)"[^{}]*?"fontWeight":"?([\w]+)"?[^{}]*?"fontStyle":"(\w+)"/g;
+    let m; while ((m = re.exec(s))) out.add(`${m[1]}|${m[2] === 'bold' ? 700 : m[2] === 'normal' ? 400 : m[2]}|${m[3]}`);
+    const re2 = /"fontFamily":"([^"]+)"/g;
+    while ((m = re2.exec(s))) { out.add(`${m[1]}|400|normal`); out.add(`${m[1]}|700|normal`); }
+    return [...out].map(k => k.split('|'));
+  }
+  const ensureFonts = json => Promise.all(fontsInJSON(json).map(([f, w, st]) => loadFont(f, w, st)));
+  async function applyFont(objs, family) {
+    await Promise.all([loadFont(family, 400), loadFont(family, 700), loadFont(family, 900), loadFont(family, 400, 'italic')]);
+    fabric.util.clearFabricFontCache(family);
+    objs.forEach(o => { o.set('fontFamily', family); o.initDimensions && o.initDimensions(); o.setCoords(); });
+    canvas.requestRenderAll(); commit();
+  }
+
+  // ---------- controlos ao estilo Canva ----------
+  (function setupControls() {
+    const C = fabric.Object.prototype.controls, TB = fabric.Textbox.prototype.controls;
+    const shadow = ctx => { ctx.shadowColor = 'rgba(0,0,0,.28)'; ctx.shadowBlur = 4; ctx.shadowOffsetY = 1; };
+    const circle = (ctx, left, top) => {
+      ctx.save(); shadow(ctx); ctx.beginPath(); ctx.arc(left, top, 6.5, 0, 2 * Math.PI); ctx.fillStyle = '#fff'; ctx.fill();
+      ctx.shadowColor = 'transparent'; ctx.lineWidth = 1; ctx.strokeStyle = '#d0d3da'; ctx.stroke(); ctx.restore();
+    };
+    const rr = (ctx, x, y, w, h, r) => { ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r); ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath(); };
+    const pill = horiz => (ctx, left, top, st, obj) => {
+      const w = horiz ? 22 : 7, h = horiz ? 7 : 22;
+      ctx.save(); ctx.translate(left, top); ctx.rotate(fabric.util.degreesToRadians(obj.angle || 0)); shadow(ctx);
+      rr(ctx, -w / 2, -h / 2, w, h, 3.5); ctx.fillStyle = '#fff'; ctx.fill(); ctx.shadowColor = 'transparent';
+      ctx.lineWidth = 1; ctx.strokeStyle = '#d0d3da'; ctx.stroke(); ctx.restore();
+    };
+    const rotate = (ctx, left, top) => {
+      ctx.save(); shadow(ctx); ctx.beginPath(); ctx.arc(left, top, 12, 0, 2 * Math.PI); ctx.fillStyle = '#fff'; ctx.fill();
+      ctx.shadowColor = 'transparent'; ctx.lineWidth = 1; ctx.strokeStyle = '#d0d3da'; ctx.stroke();
+      ctx.beginPath(); ctx.arc(left, top, 5.5, -Math.PI * 0.15, Math.PI * 1.45); ctx.strokeStyle = '#0e1318'; ctx.lineWidth = 1.6; ctx.stroke();
+      const a = -Math.PI * 0.15, x = left + 5.5 * Math.cos(a), y = top + 5.5 * Math.sin(a);
+      ctx.beginPath(); ctx.moveTo(x - 3.2, y - 1.2); ctx.lineTo(x + 0.6, y + 0.2); ctx.lineTo(x + 0.4, y - 3.8); ctx.stroke(); ctx.restore();
+    };
+    ['tl', 'tr', 'bl', 'br'].forEach(k => { C[k].render = circle; });
+    C.ml.render = C.mr.render = pill(false); C.mt.render = C.mb.render = pill(true);
+    C.ml.sizeX = C.mr.sizeX = 14; C.ml.sizeY = C.mr.sizeY = 28; C.mt.sizeX = C.mb.sizeX = 28; C.mt.sizeY = C.mb.sizeY = 14;
+    Object.assign(C.mtr, { y: 0.5, offsetY: 32, withConnection: false, render: rotate, sizeX: 26, sizeY: 26, cursorStyle: 'grab' });
+    if (TB) {
+      ['ml', 'mr'].forEach(k => { if (TB[k]) { TB[k].render = pill(false); TB[k].sizeX = 14; TB[k].sizeY = 28; } });
+      ['tl', 'tr', 'bl', 'br'].forEach(k => { if (TB[k]) TB[k].render = circle; });
+      if (TB.mtr && TB.mtr !== C.mtr) Object.assign(TB.mtr, { y: 0.5, offsetY: 32, withConnection: false, render: rotate, sizeX: 26, sizeY: 26 });
+    }
+  })();
 
   // ---------- ficheiros ----------
   function download(name, blob) {
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click();
-    setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+    setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1500);
   }
   const dataURLtoB64 = u => u.slice(u.indexOf(',') + 1);
   function b64toBlob(b64, type) {
@@ -65,17 +142,17 @@
   async function saveOut({ name, filters, data, encoding, mime }) {
     if (native) return native.save({ defaultName: name, filters, data, encoding });
     if (encoding === 'base64') download(name, b64toBlob(data, mime));
-    else if (encoding === 'binary') download(name, new Blob([data], { type: mime }));
     else download(name, new Blob([data], { type: mime }));
     return name;
   }
 
   // ---------- documento ----------
   function newDoc(w, h, name) {
-    doc = { name: name || 'Design sem título', width: Math.round(w), height: Math.round(h), pages: [{ json: null, thumb: null }], uploads: [], filePath: null };
+    doc = { name: name || 'Design sem título', width: Math.round(w), height: Math.round(h), pages: [blankPage()], uploads: [], filePath: null };
     cur = 0;
     openEditor();
   }
+  const blankPage = () => ({ json: null, thumb: null, title: '', preview: null, previewZoom: 0 });
 
   function bgRect(fill) {
     return new fabric.Rect({ left: 0, top: 0, width: W(), height: H(), fill: fill || '#ffffff', strokeWidth: 0,
@@ -84,15 +161,19 @@
   function ensureBg() {
     let bg = canvas.getObjects().find(o => o.isBg);
     if (!bg) { bg = bgRect(); canvas.insertAt(bg, 0); }
-    bg.set({ left: 0, top: 0, width: W(), height: H(), scaleX: 1, scaleY: 1, angle: 0 });
+    bg.set({ left: 0, top: 0, width: W(), height: H(), scaleX: 1, scaleY: 1, angle: 0, selectable: false, evented: false });
     canvas.moveTo(bg, 0);
     const bi = canvas.getObjects().find(o => o.isBgImg);
     if (bi) canvas.moveTo(bi, 1);
     return bg;
   }
-  const snapshot = () => JSON.stringify(canvas.toJSON(EXTRA));
+  function snapshot() {
+    const j = canvas.toJSON(EXTRA);
+    j.objects = j.objects.filter(o => !o.isTemp);
+    return JSON.stringify(j);
+  }
 
-  function loadJSON(json, cb) {
+  async function loadJSON(json, cb) {
     loading = true;
     canvas.discardActiveObject();
     const done = () => {
@@ -104,194 +185,288 @@
       cb && cb();
     };
     if (!json) { canvas.clear(); canvas.backgroundColor = '#ffffff'; done(); return; }
+    await ensureFonts(json);
     canvas.loadFromJSON(json, done);
   }
-
-  function savePage() {
-    if (!doc) return;
-    doc.pages[cur].json = state || snapshot();
-  }
+  function savePage() { if (doc) doc.pages[cur].json = state || snapshot(); }
 
   // ---------- histórico ----------
   function commit() {
-    if (loading) return;
+    if (loading || suspend) return;
     clearTimeout(commitTimer);
-    commitTimer = setTimeout(flushCommit, 30);
+    commitTimer = setTimeout(flushCommit, 40);
   }
   function flushCommit() {
-    if (loading || !doc) return;
+    commitTimer = null;
+    if (loading || suspend || !doc) return;
     const snap = snapshot();
     if (snap === state) return;
     if (state) undoStack.push(state);
-    if (undoStack.length > 100) undoStack.shift();
+    if (undoStack.length > 120) undoStack.shift();
     redoStack = [];
     state = snap;
     savePage();
     afterChange();
   }
+  function flushCommitNow() { if (commitTimer) { clearTimeout(commitTimer); flushCommit(); } }
   function afterChange() {
-    updateUndoButtons();
-    refreshLayers();
-    updateCtx();
-    scheduleThumb();
-    scheduleAutosave();
-    $('#saveState').textContent = 'Alterações por guardar';
+    updateUndoButtons(); refreshLayers(); updateCtx(); scheduleThumb(); scheduleAutosave();
+    $('#saveState').textContent = doc.filePath ? 'Alterações por guardar' : 'Guardado automaticamente';
   }
   function undo() {
+    if (cropCtx) return;
     flushCommitNow();
     if (!undoStack.length) return;
     redoStack.push(state);
-    const s = undoStack.pop();
-    loadJSON(s, () => { savePage(); afterChange(); });
+    loadJSON(undoStack.pop(), () => { savePage(); afterChange(); });
   }
   function redo() {
-    if (!redoStack.length) return;
+    if (!redoStack.length || cropCtx) return;
     undoStack.push(state);
-    const s = redoStack.pop();
-    loadJSON(s, () => { savePage(); afterChange(); });
+    loadJSON(redoStack.pop(), () => { savePage(); afterChange(); });
   }
-  function flushCommitNow() { if (commitTimer) { clearTimeout(commitTimer); commitTimer = null; flushCommit(); } }
-  function updateUndoButtons() {
-    $('#btnUndo').disabled = !undoStack.length;
-    $('#btnRedo').disabled = !redoStack.length;
-  }
+  function updateUndoButtons() { $('#btnUndo').disabled = !undoStack.length; $('#btnRedo').disabled = !redoStack.length; }
 
   canvas.on('object:added', commit);
   canvas.on('object:removed', commit);
   canvas.on('object:modified', commit);
   canvas.on('text:changed', commit);
 
-  // ---------- zoom / layout ----------
-  function setZoom(z) {
-    zoom = Math.min(5, Math.max(0.03, z));
+  // ---------- páginas empilhadas ----------
+  const pagesCol = $('#pagesCol');
+  function buildPages() {
+    pagesCol.innerHTML = '';
+    const pw = Math.round(W() * zoom), ph = Math.round(H() * zoom);
+    doc.pages.forEach((p, i) => {
+      const block = el('div', 'page-block' + (i === cur ? ' active' : ''));
+      block.style.width = Math.max(pw, 300) + 'px';
+      const head = el('div', 'page-head');
+      head.innerHTML = `<span class="pg-no">Página ${i + 1}</span><input placeholder="Adicionar título da página">
+        <div class="page-tools">
+          <button data-a="up" title="Mover para cima"><i data-ic="chevron-up"></i></button>
+          <button data-a="down" title="Mover para baixo"><i data-ic="chevron-down"></i></button>
+          <button data-a="dup" title="Duplicar página"><i data-ic="copy"></i></button>
+          <button data-a="del" title="Eliminar página"><i data-ic="trash"></i></button>
+          <button data-a="add" title="Adicionar página"><i data-ic="plus"></i></button>
+        </div>`;
+      const inp = head.querySelector('input'); inp.value = p.title || '';
+      inp.onchange = () => { p.title = inp.value; scheduleAutosave(); };
+      head.querySelectorAll('button').forEach(b => b.onclick = e => { e.stopPropagation(); pageAction(b.dataset.a, i); });
+      const surf = el('div', 'page-surface');
+      surf.style.width = pw + 'px'; surf.style.height = ph + 'px';
+      if (i === cur) surf.appendChild(canvas.wrapperEl);
+      else {
+        const img = el('img'); img.alt = ''; if (p.preview) img.src = p.preview; surf.appendChild(img);
+        surf.addEventListener('mousedown', () => gotoPage(i));
+      }
+      block.append(head, surf);
+      pagesCol.appendChild(block);
+    });
+    const add = el('button', 'add-page', `<i data-ic="plus"></i>Adicionar página`);
+    add.style.width = Math.max(pw, 300) + 'px';
+    add.onclick = () => pageAction('add', doc.pages.length - 1);
+    pagesCol.appendChild(add);
+    paintIcons(pagesCol);
+    canvas.calcOffset();
+    $('#pageCounter').textContent = `${cur + 1} / ${doc.pages.length}`;
+    schedulePreviews();
+  }
+  function schedulePreviews() {
+    clearTimeout(previewTimer);
+    previewTimer = setTimeout(async () => {
+      const mult = Math.min(zoom * (window.devicePixelRatio || 1), 2);
+      for (let i = 0; i < doc.pages.length; i++) {
+        if (i === cur) continue;
+        const p = doc.pages[i];
+        if (p.preview && p.previewZoom === mult) continue;
+        p.preview = await renderJSONToURL(p.json, mult, 'jpeg', 0.85); p.previewZoom = mult;
+        const img = pagesCol.children[i] && pagesCol.children[i].querySelector('.page-surface>img');
+        if (img) img.src = p.preview;
+      }
+    }, 120);
+  }
+  function capturePreview() {
+    try {
+      canvas.discardActiveObject();
+      const mult = Math.min(zoom * (window.devicePixelRatio || 1), 2);
+      doc.pages[cur].preview = canvas.toDataURL({ format: 'jpeg', quality: 0.85, multiplier: mult / zoom });
+      doc.pages[cur].previewZoom = mult;
+    } catch { /* imagem externa */ }
+  }
+  function gotoPage(i, cb) {
+    if (i === cur && !cb) return;
+    if (cropCtx) finishCrop(false);
+    flushCommitNow(); savePage(); capturePreview();
+    cur = Math.max(0, Math.min(doc.pages.length - 1, i));
+    undoStack = []; redoStack = [];
+    loadJSON(doc.pages[cur].json, () => {
+      savePage(); buildPages(); updateUndoButtons(); refreshLayers(); updateCtx(); scheduleThumb(); updateBgDot();
+      const blk = pagesCol.children[cur]; if (blk) blk.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      cb && cb();
+    });
+  }
+  function pageAction(a, i) {
+    flushCommitNow(); savePage(); capturePreview();
+    const P = doc.pages;
+    if (a === 'add') { P.splice(i + 1, 0, blankPage()); gotoPage(i + 1, () => {}); }
+    else if (a === 'dup') { const p = P[i]; P.splice(i + 1, 0, { ...p, title: p.title ? p.title + ' (cópia)' : '' }); gotoPage(i + 1, () => {}); }
+    else if (a === 'del') {
+      if (P.length < 2) { toast('O design precisa de pelo menos uma página'); return; }
+      P.splice(i, 1); cur = Math.min(i === cur ? i : cur > i ? cur - 1 : cur, P.length - 1);
+      undoStack = []; redoStack = [];
+      loadJSON(P[cur].json, () => { buildPages(); updateUndoButtons(); refreshLayers(); });
+    } else if (a === 'up' || a === 'down') {
+      const j = a === 'up' ? i - 1 : i + 1; if (j < 0 || j >= P.length) return;
+      [P[i], P[j]] = [P[j], P[i]];
+      if (cur === i) cur = j; else if (cur === j) cur = i;
+      buildPages();
+    }
+    scheduleAutosave();
+  }
+
+  // ---------- zoom ----------
+  function setZoom(z, keep) {
+    zoom = Math.min(4, Math.max(0.05, z));
     canvas.setDimensions({ width: Math.round(W() * zoom), height: Math.round(H() * zoom) });
     canvas.setZoom(zoom);
-    layoutHolder();
     $('#zoomLabel').textContent = Math.round(zoom * 100) + '%';
-  }
-  function layoutHolder() {
-    const ws = $('#workspace'), holder = $('#canvasHolder');
-    const cw = W() * zoom, ch = H() * zoom, pad = 40;
-    const left = Math.max(pad, (ws.clientWidth - cw) / 2), top = Math.max(pad, (ws.clientHeight - ch) / 2);
-    holder.style.left = left + 'px'; holder.style.top = top + 'px';
-    let sp = $('#wsSpacer');
-    if (!sp) { sp = document.createElement('div'); sp.id = 'wsSpacer'; sp.style.cssText = 'position:absolute;width:1px;height:1px'; ws.appendChild(sp); }
-    sp.style.left = (left + cw + pad - 1) + 'px'; sp.style.top = (top + ch + pad - 1) + 'px';
-    canvas.calcOffset();
+    $('#zoomRange').value = Math.round(zoom * 100);
+    if (!keep) buildPages();
+    updateFloatbar();
   }
   function fit() {
     const ws = $('#workspace');
-    setZoom(Math.min((ws.clientWidth - 80) / W(), (ws.clientHeight - 80) / H()));
+    setZoom(Math.min((ws.clientWidth - 100) / W(), (ws.clientHeight - 110) / H()));
   }
-  window.addEventListener('resize', () => doc && layoutHolder());
-  $('#workspace').addEventListener('scroll', () => canvas.calcOffset());
+  window.addEventListener('resize', () => { if (doc) { canvas.calcOffset(); updateFloatbar(); } });
+  $('#workspace').addEventListener('scroll', () => { canvas.calcOffset(); updateFloatbar(); });
   $('#workspace').addEventListener('wheel', e => {
     if (!e.ctrlKey) return;
-    e.preventDefault();
-    setZoom(zoom * (e.deltaY < 0 ? 1.1 : 1 / 1.1));
+    e.preventDefault(); setZoom(zoom * (e.deltaY < 0 ? 1.1 : 1 / 1.1));
   }, { passive: false });
-  $('#zoomIn').onclick = () => setZoom(zoom * 1.2);
-  $('#zoomOut').onclick = () => setZoom(zoom / 1.2);
+  $('#zoomRange').oninput = e => setZoom(+e.target.value / 100);
   $('#zoomFit').onclick = fit;
+  $('#zoomLabel').onclick = () => openPopover($('#zoomLabel'), pop => {
+    pop.innerHTML = '<h4>Zoom</h4>' + [25, 50, 75, 100, 150, 200, 300].map(v => `<button class="btn wide" style="margin-bottom:4px" data-z="${v}">${v}%</button>`).join('') + '<button class="btn wide" data-z="fit">Ajustar</button>';
+    pop.querySelectorAll('[data-z]').forEach(b => b.onclick = () => { b.dataset.z === 'fit' ? fit() : setZoom(+b.dataset.z / 100); closePopover(); });
+  }, 'up');
 
-  // ---------- guias de alinhamento ----------
+  // ---------- guias inteligentes ----------
   canvas.on('object:moving', e => {
-    const o = e.target; const t = 8 / zoom;
-    guides = { v: false, h: false, l: false, r: false, t: false, b: false };
-    const c = o.getCenterPoint();
-    let nx = c.x, ny = c.y;
-    if (Math.abs(c.x - W() / 2) < t) { nx = W() / 2; guides.v = true; }
-    if (Math.abs(c.y - H() / 2) < t) { ny = H() / 2; guides.h = true; }
-    if (guides.v || guides.h) { o.setPositionByOrigin(new fabric.Point(nx, ny), 'center', 'center'); o.setCoords(); }
-    const br = o.getBoundingRect(true, true);
-    if (!guides.v) {
-      if (Math.abs(br.left) < t) { o.left -= br.left; guides.l = true; }
-      else if (Math.abs(br.left + br.width - W()) < t) { o.left -= br.left + br.width - W(); guides.r = true; }
+    hideFloatbar();
+    const a = e.target, t = 7 / zoom;
+    const br = a.getBoundingRect(true, true);
+    const mx = [br.left, br.left + br.width / 2, br.left + br.width];
+    const my = [br.top, br.top + br.height / 2, br.top + br.height];
+    const skip = new Set(a.type === 'activeSelection' ? a.getObjects() : [a]);
+    const targets = [{ x: [0, W() / 2, W()], y: [0, H() / 2, H()], r: { left: 0, top: 0, width: W(), height: H() }, page: true }];
+    userObjects().forEach(o => {
+      if (skip.has(o) || o.visible === false) return;
+      const r = o.getBoundingRect(true, true);
+      targets.push({ x: [r.left, r.left + r.width / 2, r.left + r.width], y: [r.top, r.top + r.height / 2, r.top + r.height], r });
+    });
+    let bx = { d: t + 1 }, by = { d: t + 1 };
+    targets.forEach(tg => {
+      tg.x.forEach(tx => mx.forEach(m => { const d = tx - m; if (Math.abs(d) < Math.abs(bx.d)) bx = { d, x: tx, tg }; }));
+      tg.y.forEach(ty => my.forEach(m => { const d = ty - m; if (Math.abs(d) < Math.abs(by.d)) by = { d, y: ty, tg }; }));
+    });
+    guides = [];
+    if (Math.abs(bx.d) <= t) {
+      a.left += bx.d;
+      const r = bx.tg.r, y1 = Math.min(r.top, br.top), y2 = Math.max(r.top + r.height, br.top + br.height);
+      guides.push({ x1: bx.x, y1: bx.tg.page ? 0 : y1, x2: bx.x, y2: bx.tg.page ? H() : y2 });
     }
-    if (!guides.h) {
-      if (Math.abs(br.top) < t) { o.top -= br.top; guides.t = true; }
-      else if (Math.abs(br.top + br.height - H()) < t) { o.top -= br.top + br.height - H(); guides.b = true; }
+    if (Math.abs(by.d) <= t) {
+      a.top += by.d;
+      const r = by.tg.r, x1 = Math.min(r.left, br.left), x2 = Math.max(r.left + r.width, br.left + br.width);
+      guides.push({ x1: by.tg.page ? 0 : x1, y1: by.y, x2: by.tg.page ? W() : x2, y2: by.y });
     }
-    o.setCoords();
+    a.setCoords();
   });
-  const clearGuides = () => { guides = {}; canvas.requestRenderAll(); };
-  canvas.on('mouse:up', clearGuides);
+  canvas.on('mouse:up', () => { if (guides.length) { guides = []; canvas.requestRenderAll(); } updateFloatbar(); });
   canvas.on('after:render', opt => {
-    if (opt && opt.ctx && opt.ctx !== canvas.contextContainer) return;
-    if (!guides || !Object.values(guides).some(Boolean)) return;
-    const ctx = canvas.contextContainer, w = W() * zoom, h = H() * zoom;
+    if (!guides.length || (opt && opt.ctx && opt.ctx !== canvas.contextContainer)) return;
+    const ctx = canvas.contextContainer;
     ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0);
-    if (canvas.getRetinaScaling) { const r = canvas.getRetinaScaling(); ctx.scale(r, r); }
-    ctx.strokeStyle = '#ff2fa0'; ctx.lineWidth = 1; ctx.setLineDash([5, 4]);
-    ctx.beginPath();
-    if (guides.v) { ctx.moveTo(w / 2, 0); ctx.lineTo(w / 2, h); }
-    if (guides.h) { ctx.moveTo(0, h / 2); ctx.lineTo(w, h / 2); }
-    if (guides.l) { ctx.moveTo(1, 0); ctx.lineTo(1, h); }
-    if (guides.r) { ctx.moveTo(w - 1, 0); ctx.lineTo(w - 1, h); }
-    if (guides.t) { ctx.moveTo(0, 1); ctx.lineTo(w, 1); }
-    if (guides.b) { ctx.moveTo(0, h - 1); ctx.lineTo(w, h - 1); }
-    ctx.stroke(); ctx.restore();
+    const r = canvas.getRetinaScaling ? canvas.getRetinaScaling() : 1; ctx.scale(r, r);
+    ctx.strokeStyle = '#ff3eb5'; ctx.lineWidth = 1;
+    guides.forEach(g => { ctx.beginPath(); ctx.moveTo(g.x1 * zoom + 0.5, g.y1 * zoom + 0.5); ctx.lineTo(g.x2 * zoom + 0.5, g.y2 * zoom + 0.5); ctx.stroke(); });
+    ctx.restore();
   });
+  ['object:scaling', 'object:rotating'].forEach(ev => canvas.on(ev, () => { hideFloatbar(); if (ev === 'object:scaling') updateCtxSizeOnly(); }));
 
   // ---------- adicionar objetos ----------
-  function place(o, at) {
+  function place(o, at, noSelect) {
     o.set({ id: o.id || uid() });
-    if (at) o.setPositionByOrigin(new fabric.Point(at.x, at.y), 'center', 'center');
-    else o.setPositionByOrigin(new fabric.Point(W() / 2, H() / 2), 'center', 'center');
+    o.setPositionByOrigin(new fabric.Point(at ? at.x : W() / 2, at ? at.y : H() / 2), 'center', 'center');
     canvas.add(o); o.setCoords();
-    canvas.setActiveObject(o); canvas.requestRenderAll();
+    if (!noSelect) canvas.setActiveObject(o);
+    canvas.requestRenderAll();
+    return o;
   }
-
-  function addText(kind) {
+  async function addText(kind) {
     const s = S();
     const cfg = {
-      title: { text: 'Adicionar um título', fontSize: 90 * s, fontWeight: 800 },
-      subtitle: { text: 'Adicionar um subtítulo', fontSize: 56 * s, fontWeight: 600 },
+      box: { text: 'Adicionar texto', fontSize: 48 * s, fontWeight: 'normal' },
+      title: { text: 'Adicionar um título', fontSize: 96 * s, fontWeight: 700 },
+      subtitle: { text: 'Adicionar um subtítulo', fontSize: 56 * s, fontWeight: 500 },
       body: { text: 'Adicionar um pouco de texto ao corpo do design.', fontSize: 34 * s, fontWeight: 'normal' }
     }[kind];
-    const t = new fabric.Textbox(cfg.text, {
-      width: W() * 0.7, fontFamily: 'Segoe UI', fill: '#1c1d24', textAlign: 'center', lineHeight: 1.16,
-      fontSize: cfg.fontSize, fontWeight: cfg.fontWeight
-    });
+    await loadFont(DEFAULT_FONT, cfg.fontWeight === 'normal' ? 400 : cfg.fontWeight);
+    const t = new fabric.Textbox(cfg.text, { width: Math.min(W() * 0.7, cfg.fontSize * 14), fontFamily: DEFAULT_FONT, fill: '#0e1318',
+      textAlign: 'center', lineHeight: 1.2, fontSize: cfg.fontSize, fontWeight: cfg.fontWeight });
     place(t);
+    if (kind === 'box') { t.enterEditing(); t.selectAll(); }
   }
-
-  function makeShape(def, color) {
-    const sz = Math.min(W(), H()) * 0.3, fill = color || '#6c3cf0';
+  function makeShape(def) {
+    const sz = Math.min(W(), H()) * 0.3, fill = '#7b3ff2';
     let o;
     switch (def.kind) {
       case 'rect': o = new fabric.Rect({ width: sz, height: sz, fill, strokeWidth: 0, rx: (def.round || 0) * sz, ry: (def.round || 0) * sz }); break;
       case 'circle': o = new fabric.Circle({ radius: sz / 2, fill, strokeWidth: 0 }); break;
       case 'poly': o = new fabric.Polygon(def.pts.map(p => ({ x: p.x * sz / 100, y: p.y * sz / 100 })), { fill, strokeWidth: 0 }); break;
       case 'path': o = new fabric.Path(def.d, { fill, strokeWidth: 0, fillRule: 'evenodd' }); o.scaleToWidth(sz); break;
-      case 'pathStroke': {
-        o = new fabric.Path(def.d, { fill: '', stroke: color || '#1c1d24', strokeWidth: 8, strokeLineCap: 'round', strokeLineJoin: 'round', strokeUniform: true });
-        o.scaleToWidth(sz);
-        o.set({ strokeWidth: Math.max(2, 10 * S()) });
+      case 'pathStroke':
+        o = new fabric.Path(def.d, { fill: '', stroke: '#0e1318', strokeWidth: 8, strokeLineCap: 'round', strokeLineJoin: 'round', strokeUniform: true });
+        o.scaleToWidth(sz * 1.4); o.set({ strokeWidth: Math.max(2, 8 * S()) });
         break;
-      }
       case 'line': {
-        const len = Math.min(W(), H()) * 0.5;
-        o = new fabric.Line([0, 0, len, 0], { stroke: '#1c1d24', strokeWidth: (def.width || 1) * Math.max(2, 6 * S()), strokeLineCap: 'round',
-          strokeDashArray: def.dash ? [18 * S(), 12 * S()] : null, strokeUniform: true });
+        const len = Math.min(W(), H()) * 0.5, w = (def.width || 1) * Math.max(2, 6 * S());
+        o = new fabric.Line([0, 0, len, 0], { stroke: '#0e1318', strokeWidth: w, strokeLineCap: 'round', strokeUniform: true,
+          strokeDashArray: def.dash ? [w * 3, w * 2] : def.dot ? [0.1, w * 2.2] : null });
         break;
       }
     }
     o.set({ name: def.name });
     return o;
   }
-  const addShape = def => place(makeShape(def));
+  const addShape = (def, at) => place(makeShape(def), at);
+
+  function addIcon(ic, at) {
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" ${ic.s === 'f' ? 'fill="#0e1318" stroke="none"' : 'fill="none" stroke="#0e1318" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"'}>${ic.d}</svg>`;
+    fabric.loadSVGFromString(svg, (objs, opts) => {
+      objs = objs.filter(o => !(o.type === 'path' && o.stroke === 'none' && (!o.fill || o.fill === 'none')));
+      const g = fabric.util.groupSVGElements(objs, opts);
+      g.set({ isIcon: true, name: 'Ícone ' + ic.n.replace(/-/g, ' ') });
+      g.scaleToWidth(Math.min(W(), H()) * 0.22);
+      place(g, at);
+    });
+  }
+  function addEmoji(e) {
+    const t = new fabric.Textbox(e, { fontSize: 200 * S(), fontFamily: 'Segoe UI Emoji', width: 260 * S(), textAlign: 'center', name: 'Emoji ' + e });
+    place(t);
+  }
 
   function downscale(dataURL) {
     return new Promise(res => {
       const im = new Image();
       im.onload = () => {
         const m = Math.max(im.width, im.height);
-        if (m <= MAX_IMG) return res(dataURL);
+        if (m <= MAX_IMG || /^data:image\/svg/.test(dataURL)) return res(dataURL);
         const k = MAX_IMG / m, c = document.createElement('canvas');
         c.width = Math.round(im.width * k); c.height = Math.round(im.height * k);
         c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
-        res(/^data:image\/(png|webp|gif|svg)/.test(dataURL) ? c.toDataURL('image/png') : c.toDataURL('image/jpeg', 0.9));
+        res(/^data:image\/(png|webp|gif)/.test(dataURL) ? c.toDataURL('image/png') : c.toDataURL('image/jpeg', 0.9));
       };
       im.onerror = () => res(dataURL);
       im.src = dataURL;
@@ -299,39 +474,154 @@
   }
   const readFile = f => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(f); });
 
-  function addImage(url, at) {
+  function addImage(url, at, name, target) {
     fabric.Image.fromURL(url, img => {
       if (!img || !img.width) { toast('Não foi possível abrir a imagem'); return; }
+      if (target && isImage(target) && target.frameShape) { replaceFrameImage(target, img.getElement()); return; }
       const k = Math.min(W() * 0.6 / img.width, H() * 0.6 / img.height, 1);
-      img.set({ scaleX: k, scaleY: k, name: 'Imagem' });
+      img.set({ scaleX: k, scaleY: k, name: name || 'Imagem' });
       place(img, at);
     }, { crossOrigin: 'anonymous' });
   }
-  async function importFiles(files, at) {
+  async function addSVGFile(text, at) {
+    fabric.loadSVGFromString(text, (objs, opts) => {
+      if (!objs || !objs.length) { toast('SVG sem elementos'); return; }
+      const g = fabric.util.groupSVGElements(objs, opts);
+      g.set({ name: 'Gráfico SVG' }); g.scaleToWidth(Math.min(W(), H()) * 0.5);
+      place(g, at);
+    });
+  }
+  async function importFiles(files, at, target) {
     for (const f of files) {
-      if (/\.jrstudio$/i.test(f.name) || f.type === 'application/json') { openFromText(await f.text(), null); return; }
+      if (/\.jrstudio$/i.test(f.name)) { openFromText(await f.text(), null); return; }
+      if (f.type === 'image/svg+xml' || /\.svg$/i.test(f.name)) { addSVGFile(await f.text(), at); continue; }
       if (!f.type.startsWith('image/')) continue;
       const url = await downscale(await readFile(f));
-      doc.uploads.unshift(url); if (doc.uploads.length > 40) doc.uploads.pop();
+      doc.uploads.unshift(url); if (doc.uploads.length > 60) doc.uploads.pop();
       renderUploads();
-      addImage(url, at);
+      addImage(url, at, f.name.replace(/\.[^.]+$/, ''), target);
     }
   }
+
+  // ---------- molduras / forma de imagem ----------
+  function frameClip(shape, w, h) {
+    const base = { originX: 'center', originY: 'center', left: 0, top: 0 };
+    switch (shape) {
+      case 'circle': return new fabric.Ellipse({ ...base, rx: w / 2, ry: h / 2 });
+      case 'rounded': return new fabric.Rect({ ...base, width: w, height: h, rx: Math.min(w, h) * 0.12, ry: Math.min(w, h) * 0.12 });
+      case 'arch': return new fabric.Path(`M0 ${h} V${w / 2} A${w / 2} ${w / 2} 0 0 1 ${w} ${w / 2} V${h} Z`, { ...base });
+      case 'heart': { const p = new fabric.Path(D.frameShapes.heart, base); p.set({ scaleX: w / p.width, scaleY: h / p.height }); return p; }
+      case 'star': case 'hexagon': case 'diamond':
+        return new fabric.Polygon(D.frameShapes[shape].map(p => ({ x: p.x * w / 100, y: p.y * h / 100 })), base);
+      default: return null;
+    }
+  }
+  function applyImageShape(img, shape) {
+    img.frameShape = shape === 'none' ? null : shape;
+    img.clipPath = img.frameShape && img.frameShape !== 'rect' ? frameClip(shape, img.width, img.height) : null;
+    img.dirty = true; canvas.requestRenderAll(); commit();
+  }
+  function placeholderURL() {
+    const c = document.createElement('canvas'); c.width = 600; c.height = 600;
+    const x = c.getContext('2d'); const g = x.createLinearGradient(0, 0, 600, 600);
+    g.addColorStop(0, '#d9dce6'); g.addColorStop(1, '#c4c8d4'); x.fillStyle = g; x.fillRect(0, 0, 600, 600);
+    x.fillStyle = '#8b90a0'; x.font = '600 34px Inter, Segoe UI, sans-serif'; x.textAlign = 'center';
+    x.fillText('Arrasta uma imagem', 300, 300); x.font = '24px Inter, Segoe UI, sans-serif'; x.fillText('para esta moldura', 300, 340);
+    return c.toDataURL('image/png');
+  }
+  function addFrame(fr) {
+    const a = canvas.getActiveObject();
+    if (isImage(a)) { applyImageShape(a, fr.shape); return; }
+    fabric.Image.fromURL(placeholderURL(), img => {
+      const sz = Math.min(W(), H()) * 0.45;
+      img.set({ scaleX: sz / 600, scaleY: sz / 600, name: 'Moldura ' + fr.name });
+      img.frameShape = fr.shape;
+      img.clipPath = fr.shape !== 'rect' ? frameClip(fr.shape, 600, 600) : null;
+      place(img);
+    });
+  }
+  function replaceFrameImage(target, element) {
+    const fw = target.getScaledWidth(), fh = target.getScaledHeight();
+    const iw = element.naturalWidth || element.width, ih = element.naturalHeight || element.height;
+    const k = Math.max(fw / iw, fh / ih), w = fw / k, h = fh / k;
+    const center = target.getCenterPoint();
+    target.setElement(element);
+    target.set({ cropX: (iw - w) / 2, cropY: (ih - h) / 2, width: w, height: h, scaleX: k, scaleY: k, filters: [] });
+    target.setPositionByOrigin(center, 'center', 'center');
+    if (target.frameShape && target.frameShape !== 'rect') target.clipPath = frameClip(target.frameShape, w, h);
+    target.setCoords(); canvas.setActiveObject(target); canvas.requestRenderAll(); commit();
+  }
+
+  // ---------- recortar ----------
+  function startCrop(img) {
+    if (!isImage(img)) return;
+    if (img.angle % 360) { toast('Endireita a imagem (rotação 0°) antes de recortar'); return; }
+    const el0 = img.getElement(), iw = el0.naturalWidth || el0.width, ih = el0.naturalHeight || el0.height;
+    const kx = img.scaleX, ky = img.scaleY;
+    const tl = img.getPointByOrigin('left', 'top');
+    suspend++;
+    canvas.discardActiveObject();
+    const ghost = new fabric.Image(el0, { left: tl.x - (img.flipX ? iw - img.cropX - img.width : img.cropX) * kx, top: tl.y - (img.flipY ? ih - img.cropY - img.height : img.cropY) * ky,
+      scaleX: kx, scaleY: ky, flipX: img.flipX, flipY: img.flipY, opacity: 0.35, selectable: false, evented: false, isTemp: true, originX: 'left', originY: 'top' });
+    const frame = new fabric.Rect({ left: tl.x, top: tl.y, width: img.width * kx, height: img.height * ky, fill: 'rgba(0,0,0,0)',
+      stroke: '#ffffff', strokeWidth: 2, strokeDashArray: [6, 4], strokeUniform: true, isTemp: true, lockRotation: true,
+      originX: 'left', originY: 'top', cornerStyle: 'circle', hasRotatingPoint: false });
+    frame.setControlVisible('mtr', false);
+    img.visible = false;
+    const idx = canvas.getObjects().indexOf(img);
+    canvas.insertAt(ghost, idx); canvas.add(frame);
+    const clamp = () => {
+      const gl = ghost.left, gt = ghost.top, gr = gl + iw * kx, gb = gt + ih * ky;
+      let w = frame.width * frame.scaleX, h = frame.height * frame.scaleY;
+      w = Math.min(w, gr - gl); h = Math.min(h, gb - gt);
+      frame.set({ width: w, height: h, scaleX: 1, scaleY: 1 });
+      frame.left = Math.min(Math.max(frame.left, gl), gr - w);
+      frame.top = Math.min(Math.max(frame.top, gt), gb - h);
+      frame.setCoords();
+    };
+    frame.on('moving', clamp); frame.on('scaling', clamp);
+    canvas.setActiveObject(frame); canvas.requestRenderAll();
+    cropCtx = { img, ghost, frame, iw, ih, kx, ky };
+    updateCtx(); hideFloatbar();
+  }
+  function finishCrop(apply) {
+    if (!cropCtx) return;
+    const { img, ghost, frame, iw, ih, kx, ky } = cropCtx;
+    cropCtx = null;
+    if (apply) {
+      const w = frame.width * frame.scaleX / kx, h = frame.height * frame.scaleY / ky;
+      let cx = (frame.left - ghost.left) / kx, cy = (frame.top - ghost.top) / ky;
+      if (img.flipX) cx = iw - cx - w;
+      if (img.flipY) cy = ih - cy - h;
+      img.set({ cropX: Math.max(0, cx), cropY: Math.max(0, cy), width: Math.min(w, iw), height: Math.min(h, ih) });
+      img.setPositionByOrigin(new fabric.Point(frame.left, frame.top), 'left', 'top');
+      if (img.frameShape && img.frameShape !== 'rect') img.clipPath = frameClip(img.frameShape, img.width, img.height);
+    }
+    img.visible = true;
+    canvas.remove(ghost); canvas.remove(frame);
+    img.setCoords(); img.dirty = true;
+    suspend = Math.max(0, suspend - 1);
+    canvas.setActiveObject(img); canvas.requestRenderAll();
+    commit(); updateCtx();
+  }
+  canvas.on('mouse:dblclick', e => { if (isImage(e.target) && !cropCtx) startCrop(e.target); });
 
   // ---------- fundo ----------
   function setBgFill(fill) {
     const bg = ensureBg();
-    bg.set('fill', typeof fill === 'string' ? fill : new fabric.Gradient(JSON.parse(JSON.stringify(fill))));
-    canvas.requestRenderAll(); commit();
+    bg.set('fill', !fill ? '#ffffff' : typeof fill === 'string' ? fill : new fabric.Gradient(JSON.parse(JSON.stringify(fill))));
+    canvas.requestRenderAll(); commit(); updateBgDot();
   }
+  function updateBgDot() { const bg = canvas.getObjects().find(o => o.isBg); $('#ctxBgDot').style.background = cssFill(bg && bg.fill); }
   function setImageAsBg(img) {
     canvas.getObjects().filter(o => o.isBgImg).forEach(o => canvas.remove(o));
     const k = Math.max(W() / img.width, H() / img.height);
-    img.set({ scaleX: k, scaleY: k, angle: 0, flipX: false, flipY: false, originX: 'center', originY: 'center',
-      left: W() / 2, top: H() / 2, isBgImg: true, selectable: false, evented: false, hoverCursor: 'default', name: 'Imagem de fundo' });
+    img.set({ scaleX: k, scaleY: k, angle: 0, originX: 'center', originY: 'center', left: W() / 2, top: H() / 2, clipPath: null, frameShape: null,
+      isBgImg: true, selectable: false, evented: false, hoverCursor: 'default', name: 'Imagem de fundo' });
     canvas.discardActiveObject();
     canvas.moveTo(img, 1);
     canvas.requestRenderAll(); commit();
+    toast('Imagem definida como fundo');
   }
   function removeBgImage() {
     const list = canvas.getObjects().filter(o => o.isBgImg);
@@ -344,355 +634,802 @@
     const r = t.build(W(), H());
     const bg = { type: 'rect', left: 0, top: 0, width: W(), height: H(), fill: r.bg, strokeWidth: 0, selectable: false,
       evented: false, isBg: true, hoverCursor: 'default', originX: 'left', originY: 'top', id: 'bg' };
-    const objs = r.objects.map(o => Object.assign({ id: uid() }, o));
-    return JSON.stringify({ version: fabric.version, objects: [bg, ...objs] });
+    return JSON.stringify({ version: fabric.version, objects: [bg, ...r.objects.map(o => Object.assign({ id: uid() }, o))] });
   }
   function applyTemplate(t) {
+    if (cropCtx) finishCrop(false);
     flushCommitNow();
     if (state) undoStack.push(state);
     redoStack = [];
-    loadJSON(templateJSON(t), () => { savePage(); afterChange(); toast('Modelo aplicado — Ctrl+Z para desfazer'); });
+    loadJSON(templateJSON(t), () => { savePage(); afterChange(); updateBgDot(); toast('Modelo aplicado — Ctrl+Z para desfazer'); });
   }
-  function renderJSONToURL(json, multiplier, format = 'png', quality = 0.92) {
+  async function renderJSONToURL(json, multiplier, format = 'png', quality = 0.92, transparent = false) {
+    await ensureFonts(json);
     return new Promise(res => {
-      const el = document.createElement('canvas');
-      const sc = new fabric.StaticCanvas(el, { width: W(), height: H(), enableRetinaScaling: false, renderOnAddRemove: false });
+      const sc = new fabric.StaticCanvas(document.createElement('canvas'), { width: W(), height: H(), enableRetinaScaling: false, renderOnAddRemove: false });
       sc.loadFromJSON(json || { objects: [] }, () => {
+        if (transparent) sc.getObjects().filter(o => o.isBg).forEach(o => sc.remove(o));
+        sc.getObjects().filter(o => o.isTemp).forEach(o => sc.remove(o));
+        sc.backgroundColor = transparent ? null : '#ffffff';
         sc.renderAll();
         const url = sc.toDataURL({ format, quality, multiplier });
-        sc.dispose();
-        res(url);
+        sc.dispose(); res(url);
       });
     });
   }
+  let tplKey = '';
   async function renderTemplateThumbs() {
+    const key = `${W()}x${H()}`; if (key === tplKey) return; tplKey = key;
     const grid = $('#templateGrid'); grid.innerHTML = '';
-    const mult = 220 / Math.max(W(), H());
+    const mult = 260 / Math.max(W(), H());
     for (const t of D.templates) {
-      const b = document.createElement('button'); b.className = 'tpl'; b.title = t.name;
-      b.innerHTML = `<img alt=""><span>${t.name}</span>`;
+      const b = el('button', 'tpl', `<img alt=""><span>${t.name}</span>`); b.title = t.name; b.dataset.q = norm(t.name + ' ' + (t.tags || ''));
       b.onclick = () => applyTemplate(t);
       grid.appendChild(b);
-      renderJSONToURL(templateJSON(t), mult).then(u => { b.querySelector('img').src = u; });
+    }
+    for (const [i, t] of D.templates.entries()) {
+      const u = await renderJSONToURL(templateJSON(t), mult, 'jpeg', 0.85);
+      const img = grid.children[i] && grid.children[i].querySelector('img'); if (img) img.src = u;
     }
   }
+  $('#tplSearch').oninput = e => { const q = norm(e.target.value); $$('#templateGrid .tpl').forEach(b => b.classList.toggle('hidden', !!q && !b.dataset.q.includes(q))); };
 
-  // ---------- painel ----------
+  // ---------- painel lateral ----------
+  let activePanel = 'templates';
+  function showPanel(name) {
+    const panel = $('#panel');
+    if (name === activePanel && !panel.classList.contains('collapsed')) { panel.classList.add('collapsed'); setTimeout(() => canvas.calcOffset(), 0); return; }
+    panel.classList.remove('collapsed');
+    activePanel = name;
+    $$('.rail button').forEach(x => x.classList.toggle('active', x.dataset.panel === name));
+    $$('.panel-page').forEach(p => p.classList.toggle('hidden', p.dataset.page !== name));
+    if (name === 'layers') refreshLayers();
+    if (name === 'elements') ensureIcons();
+    if (name === 'photos' && !$('#photoGrid').children.length) searchPhotos('natureza');
+    setDrawMode(name === 'draw' ? (drawMode || 'pen') : null);
+    setTimeout(() => canvas.calcOffset(), 0);
+  }
+  $('#panelCollapse').onclick = () => { $('#panel').classList.add('collapsed'); setTimeout(() => canvas.calcOffset(), 0); };
+
+  let iconsLoaded = null;
+  function ensureIcons() {
+    if (iconsLoaded) return iconsLoaded;
+    iconsLoaded = new Promise(res => {
+      const s = document.createElement('script'); s.src = 'assets/icons.js'; s.onload = () => res(window.TABLER || []); s.onerror = () => res([]);
+      document.body.appendChild(s);
+    });
+    iconsLoaded.then(list => {
+      const pv = $('#iconPreview'); pv.innerHTML = '';
+      ['home', 'phone', 'mail', 'map-pin', 'star', 'heart', 'check', 'bolt', 'sun', 'snowflake', 'temperature', 'tool',
+        'building', 'world', 'clock'].forEach(n => { const ic = list.find(x => x.n === n); if (ic) pv.appendChild(iconBtn(ic)); });
+    });
+    return iconsLoaded;
+  }
+  const iconBtn = ic => {
+    const b = el('button', '', `<svg viewBox="0 0 24 24" ${ic.s === 'f' ? 'fill="#0e1318"' : 'fill="none" stroke="#0e1318" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"'}>${ic.d}</svg>`);
+    b.title = ic.n.replace(/-/g, ' '); b.onclick = () => addIcon(ic); return b;
+  };
+  let elResults = [], elShown = 0;
+  async function searchElements(q) {
+    q = norm(q);
+    if (!q) { $('#elResults').classList.add('hidden'); $('#elBrowse').classList.remove('hidden'); return; }
+    const list = await ensureIcons();
+    const terms = new Set(q.split(/\s+/));
+    Object.entries(D.ptEn).forEach(([pt, en]) => { if (q.includes(norm(pt))) en.split(' ').forEach(t => terms.add(t)); });
+    const tt = [...terms];
+    elResults = list.filter(ic => tt.some(t => ic.n.includes(t) || ic.t.includes(t)))
+      .map(ic => ({ ic, sc: tt.reduce((s, t) => s + (ic.n === t ? 100 : ic.n.startsWith(t) ? 40 : ic.n.includes(t) ? 20 : 1), 0) + (ic.s === 'o' ? 1 : 0) }))
+      .sort((a, b) => b.sc - a.sc).map(x => x.ic);
+    const shapes = [...D.shapes, ...D.lines].filter(s => norm(s.name).includes(q));
+    $('#elBrowse').classList.add('hidden'); $('#elResults').classList.remove('hidden');
+    const g = $('#elResultsGrid'); g.innerHTML = '';
+    shapes.forEach(s => { const b = el('button', '', s.svg); b.title = s.name; b.onclick = () => addShape(s); g.appendChild(b); });
+    elShown = 0; moreElements();
+    $('#elResultsTitle').textContent = `${elResults.length + shapes.length} resultados para «${q}»`;
+  }
+  function moreElements() {
+    const g = $('#elResultsGrid');
+    elResults.slice(elShown, elShown + 100).forEach(ic => g.appendChild(iconBtn(ic)));
+    elShown += 100;
+    $('#elMore').classList.toggle('hidden', elShown >= elResults.length);
+  }
+  $('#elMore').onclick = moreElements;
+  let elT; $('#elSearch').oninput = e => { clearTimeout(elT); elT = setTimeout(() => searchElements(e.target.value), 200); };
+  $$('[data-icon-cat]').forEach(b => b.onclick = async () => {
+    const list = await ensureIcons(); elResults = list.filter(i => i.s === 'o'); elShown = 0;
+    $('#elBrowse').classList.add('hidden'); $('#elResults').classList.remove('hidden'); $('#elResultsGrid').innerHTML = '';
+    $('#elResultsTitle').textContent = `${elResults.length} ícones`; moreElements();
+  });
+
+  // fotos (Openverse)
+  let photoQ = '', photoPage = 1;
+  async function searchPhotos(q, more) {
+    q = q || photoQ; if (!q) return;
+    if (!more) { photoQ = q; photoPage = 1; $('#photoGrid').innerHTML = ''; } else photoPage++;
+    const en = norm(q).split(/\s+/).map(w => D.photoPtEn[w] || w).join(' ');
+    const url = `https://api.openverse.org/v1/images/?q=${encodeURIComponent(en)}&page=${photoPage}&page_size=24&mature=false`;
+    try {
+      const r = native && native.fetchJSON ? await native.fetchJSON(url) : await (await fetch(url)).json();
+      (r.results || []).forEach(p => {
+        const img = el('img'); img.src = p.thumbnail; img.loading = 'lazy';
+        const lic = `${(p.license || '').toUpperCase()} ${p.license_version || ''}`.trim();
+        img.title = `${p.title || 'Foto'} — ${p.creator || 'autor desconhecido'} (${lic === 'CC0' || lic.startsWith('CC0') ? 'CC0' : 'CC ' + lic})\nClica para adicionar`;
+        img.onclick = () => addPhoto(p);
+        $('#photoGrid').appendChild(img);
+      });
+      $('#photoMore').classList.toggle('hidden', !r.results || r.results.length < 24);
+      if (!more && !(r.results || []).length) $('#photoGrid').innerHTML = '<p class="muted small">Sem resultados.</p>';
+    } catch (e) {
+      $('#photoGrid').innerHTML = '<p class="muted small">Sem ligação à internet ou serviço indisponível.</p>';
+    }
+  }
+  async function addPhoto(p) {
+    toast('A transferir fotografia…', 8000);
+    const name = `Foto: ${p.title || ''} — ${p.creator || ''} (${(p.license || '').toUpperCase()} ${p.license_version || ''})`.slice(0, 160);
+    for (const u of [p.url, p.thumbnail]) {
+      try {
+        const data = native && native.fetchDataURL ? await native.fetchDataURL(u) : await fetchAsDataURL(u);
+        if (!data) continue;
+        const url = await downscale(data);
+        doc.uploads.unshift(url); renderUploads();
+        addImage(url, null, name); toast('Fotografia adicionada'); return;
+      } catch { /* tenta a seguinte */ }
+    }
+    toast('Não foi possível transferir esta fotografia');
+  }
+  async function fetchAsDataURL(u) {
+    const b = await (await fetch(u)).blob();
+    return new Promise(res => { const r = new FileReader(); r.onload = () => res(r.result); r.readAsDataURL(b); });
+  }
+  let phT; $('#photoSearch').oninput = e => { clearTimeout(phT); phT = setTimeout(() => searchPhotos(e.target.value), 400); };
+  $('#photoMore').onclick = () => searchPhotos(null, true);
+
+  // desenhar
+  let penColor = '#0e1318';
+  function setDrawMode(m) {
+    drawMode = m === 'off' ? null : m;
+    canvas.isDrawingMode = !!drawMode;
+    if (drawMode) {
+      if (cropCtx) finishCrop(true);
+      const b = new fabric.PencilBrush(canvas);
+      const op = +$('#penOp').value / 100 * (drawMode === 'marker' ? 0.5 : 1);
+      const c = new fabric.Color(penColor); c.setAlpha(op);
+      b.color = c.toRgba(); b.width = +$('#penWidth').value * (drawMode === 'marker' ? 2.5 : 1) / zoom * Math.max(1, S());
+      b.strokeLineCap = drawMode === 'marker' ? 'square' : 'round';
+      canvas.freeDrawingBrush = b;
+      canvas.discardActiveObject(); canvas.requestRenderAll();
+    }
+    $$('#penRow .pen').forEach(p => p.classList.toggle('active', p.dataset.pen === (m || 'off')));
+  }
+  canvas.on('path:created', e => { e.path.set({ name: 'Desenho', id: uid() }); commit(); });
+
   function setupPanels() {
-    $$('.rail button').forEach(b => b.onclick = () => {
-      $$('.rail button').forEach(x => x.classList.toggle('active', x === b));
-      $$('.panel-page').forEach(p => p.classList.toggle('hidden', p.dataset.page !== b.dataset.panel));
-      if (b.dataset.panel === 'layers') refreshLayers();
+    $$('.rail button').forEach(b => b.onclick = () => showPanel(b.dataset.panel));
+    const fillGrid = (elx, list, fn) => list.forEach(def => {
+      const b = el('button', 'shape-btn', def.svg); b.title = def.name; b.onclick = () => fn(def); elx.appendChild(b);
+      b.draggable = true; b.ondragstart = ev => { ev.dataTransfer.setData('text/jr-shape', JSON.stringify({ list: list === D.lines ? 'lines' : 'shapes', name: def.name })); };
     });
-    const fillGrid = (el, list) => list.forEach(def => {
-      const b = document.createElement('button'); b.className = 'shape-btn'; b.title = def.name; b.innerHTML = def.svg;
-      b.onclick = () => addShape(def); el.appendChild(b);
-    });
-    fillGrid($('#shapeGrid'), D.shapes); fillGrid($('#lineGrid'), D.lines); fillGrid($('#iconGrid'), D.icons);
-    $$('.text-add').forEach(b => b.onclick = () => addText(b.dataset.text));
+    fillGrid($('#shapeGrid'), D.shapes, addShape); fillGrid($('#lineGrid'), D.lines, addShape); fillGrid($('#frameGrid'), D.frames, addFrame);
+    D.emojis.forEach(e => { const b = el('button', '', e); b.onclick = () => addEmoji(e); $('#emojiGrid').appendChild(b); });
+    $$('[data-text]').forEach(b => b.onclick = () => addText(b.dataset.text));
     D.textCombos.forEach(c => {
-      const b = document.createElement('button'); b.className = 'combo'; b.innerHTML = c.label;
-      b.onclick = () => {
-        const s = S() * Math.min(1, W() / (900 * S()));
-        fabric.util.enlivenObjects(c.build(s), objs => {
+      const b = el('button', 'combo', c.label);
+      b.onclick = async () => {
+        const s = S() * Math.min(1, W() / (950 * S()));
+        const specs = c.build(s); await ensureFonts(specs);
+        fabric.util.enlivenObjects(specs, objs => {
           const g = new fabric.Group(objs);
-          const items = g._objects.slice();
           g.setPositionByOrigin(new fabric.Point(W() / 2, H() / 2), 'center', 'center');
-          const sel = new fabric.ActiveSelection([], { canvas });
-          g._restoreObjectsState(); // devolve coordenadas absolutas aos objetos
-          items.forEach(o => { o.set({ id: uid() }); canvas.add(o); sel.addWithUpdate(o); });
-          canvas.setActiveObject(sel); canvas.requestRenderAll();
+          const items = g._objects.slice(); g._restoreObjectsState();
+          canvas.discardActiveObject();
+          items.forEach(o => { o.set({ id: uid() }); canvas.add(o); });
+          canvas.setActiveObject(new fabric.ActiveSelection(items, { canvas })); canvas.requestRenderAll();
         });
       };
       $('#textCombos').appendChild(b);
     });
+    $('#fontSearchPanel').oninput = e => { const q = norm(e.target.value); $$('#textCombos .combo').forEach(b => b.classList.toggle('hidden', !!q && !norm(b.textContent + ' ' + b.innerHTML).includes(q))); };
+
     const sw = $('#bgSwatches');
-    D.colors.forEach(c => { const d = document.createElement('div'); d.className = 'swatch'; d.style.background = c; d.title = c; d.onclick = () => setBgFill(c); sw.appendChild(d); });
-    const gw = $('#bgGradients');
-    D.gradients.forEach(g => {
-      const d = document.createElement('div'); d.className = 'swatch';
-      const ang = g.coords.x2 && g.coords.y2 ? '135deg' : g.coords.x2 ? '90deg' : '180deg';
-      d.style.background = `linear-gradient(${ang},${g.colorStops[0].color},${g.colorStops[1].color})`;
-      d.onclick = () => setBgFill(g); gw.appendChild(d);
-    });
-    $('#bgColor').oninput = e => setBgFill(e.target.value);
-    const rm = document.createElement('button'); rm.className = 'btn wide'; rm.textContent = 'Remover imagem de fundo';
-    rm.onclick = removeBgImage;
-    document.querySelector('[data-page="background"]').appendChild(rm);
+    const addSw = (box, fill, fn) => { const d = el('div', 'swatch'); d.style.background = cssFill(fill); d.title = typeof fill === 'string' ? fill : 'Gradiente'; d.onclick = () => fn(fill); box.appendChild(d); };
+    D.colors.forEach(c => addSw(sw, c, setBgFill));
+    const more = el('div', 'swatch'); more.style.background = 'conic-gradient(red,yellow,lime,cyan,blue,magenta,red)'; more.title = 'Mais cores';
+    more.onclick = () => openColorPanel('Cor de fundo', canvas.getObjects().find(o => o.isBg)?.fill, setBgFill, true); sw.appendChild(more);
+    D.gradients.forEach(g => addSw($('#bgGradients'), g, setBgFill));
+    $('#btnRemoveBgImg').onclick = removeBgImage;
+    $('#ctxBgColor').onclick = () => openColorPanel('Cor de fundo', canvas.getObjects().find(o => o.isBg)?.fill, setBgFill, true);
 
     $('#btnUpload').onclick = () => $('#fileInput').click();
     $('#fileInput').onchange = e => { importFiles([...e.target.files]); e.target.value = ''; };
-    const fsel = $('#fontFamily');
-    D.fonts.forEach(f => { const o = document.createElement('option'); o.value = f; o.textContent = f; o.style.fontFamily = f; fsel.appendChild(o); });
+
+    D.photoChips.forEach(c => { const b = el('button', '', c); b.onclick = () => { $('#photoSearch').value = c; searchPhotos(c); }; $('#photoChips').appendChild(b); });
+
+    ['#000000', '#ffffff', '#ff3131', '#ff914d', '#ffde59', '#00bf63', '#0cc0df', '#5271ff', '#8c52ff', '#ff66c4', '#737373', '#7b3ff2', '#0e1318', '#004aad']
+      .forEach(c => { const d = el('div', 'swatch'); d.style.background = c; d.onclick = () => { penColor = c; setDrawMode(drawMode || 'pen'); }; $('#penColors').appendChild(d); });
+    $$('#penRow .pen').forEach(p => p.onclick = () => setDrawMode(p.dataset.pen));
+    $('#penWidth').oninput = e => { $('#penWidthVal').textContent = e.target.value; if (drawMode) setDrawMode(drawMode); };
+    $('#penOp').oninput = e => { $('#penOpVal').textContent = e.target.value + '%'; if (drawMode) setDrawMode(drawMode); };
   }
   function renderUploads() {
     const g = $('#uploadGrid'); g.innerHTML = '';
-    (doc.uploads || []).forEach(u => { const i = document.createElement('img'); i.src = u; i.onclick = () => addImage(u); g.appendChild(i); });
+    (doc.uploads || []).forEach(u => { const i = el('img'); i.src = u; i.onclick = () => addImage(u); g.appendChild(i); });
+    if (!(doc.uploads || []).length) g.innerHTML = '<p class="muted small">Ainda não carregaste imagens neste design.</p>';
   }
 
   // ---------- camadas ----------
+  const typeIcon = o => isText(o) ? 'typography' : isImage(o) ? 'photo' : o.isIcon ? 'sticker' : o.type === 'group' ? 'layers-subtract' : o.type === 'path' && o.name === 'Desenho' ? 'brush' : 'shape';
   function layerName(o) {
-    if (o.name && !isText(o)) return o.name;
-    if (isText(o)) return '“' + (o.text || '').replace(/\s+/g, ' ').slice(0, 28) + '”';
+    if (isText(o)) return (o.text || '').replace(/\s+/g, ' ').slice(0, 40) || 'Texto';
+    if (o.name) return o.name;
     return { rect: 'Retângulo', circle: 'Círculo', polygon: 'Polígono', path: 'Forma', line: 'Linha', image: 'Imagem', group: 'Grupo' }[o.type] || o.type;
   }
+  let dragLayer = null;
   function refreshLayers() {
-    const ul = $('#layerList'); if (!ul || ul.closest('.hidden')) return;
+    const ul = $('#layerList'); if (!ul || $('[data-page="layers"]').classList.contains('hidden')) return;
     ul.innerHTML = '';
     const act = canvas.getActiveObjects();
-    userObjects().slice().reverse().forEach(o => {
-      const li = document.createElement('li'); if (act.includes(o)) li.className = 'sel';
-      li.innerHTML = `<span class="nm"></span><button title="Mostrar/ocultar">${o.visible === false ? '◌' : '●'}</button><button title="Bloquear">${o.locked ? '🔒' : '🔓'}</button>`;
+    const objs = userObjects().slice().reverse();
+    objs.forEach(o => {
+      const li = el('li', act.includes(o) ? 'sel' : '');
+      li.draggable = true;
+      li.innerHTML = `<span class="ty"><i data-ic="${typeIcon(o)}"></i></span><span class="nm"></span>
+        <button data-a="vis" title="Mostrar/ocultar"><i data-ic="${o.visible === false ? 'eye-off' : 'eye'}"></i></button>
+        <button data-a="lock" title="Bloquear"><i data-ic="${o.locked ? 'lock' : 'lock-open'}"></i></button>`;
       li.querySelector('.nm').textContent = layerName(o);
-      li.onclick = () => { canvas.setActiveObject(o); canvas.requestRenderAll(); };
-      const [bv, bl] = li.querySelectorAll('button');
-      bv.onclick = e => { e.stopPropagation(); o.visible = o.visible === false; canvas.requestRenderAll(); commit(); };
-      bl.onclick = e => { e.stopPropagation(); applyLock(o, !o.locked); canvas.requestRenderAll(); commit(); };
+      li.onclick = () => { if (o.visible === false) return; canvas.setActiveObject(o); canvas.requestRenderAll(); };
+      li.querySelector('[data-a=vis]').onclick = e => { e.stopPropagation(); o.visible = o.visible === false; if (!o.visible) canvas.discardActiveObject(); canvas.requestRenderAll(); commit(); };
+      li.querySelector('[data-a=lock]').onclick = e => { e.stopPropagation(); applyLock(o, !o.locked); canvas.requestRenderAll(); commit(); };
+      li.ondragstart = () => { dragLayer = o; };
+      li.ondragover = e => { e.preventDefault(); li.classList.add('drag-over'); };
+      li.ondragleave = () => li.classList.remove('drag-over');
+      li.ondrop = e => {
+        e.preventDefault(); li.classList.remove('drag-over');
+        if (!dragLayer || dragLayer === o) return;
+        canvas.moveTo(dragLayer, canvas.getObjects().indexOf(o) + (canvas.getObjects().indexOf(dragLayer) > canvas.getObjects().indexOf(o) ? 1 : 0));
+        dragLayer = null; canvas.requestRenderAll(); commit();
+      };
       ul.appendChild(li);
     });
+    if (!objs.length) ul.innerHTML = '<p class="muted small">Esta página ainda não tem elementos.</p>';
+    paintIcons(ul);
   }
 
   // ---------- barra contextual ----------
-  const selObjs = () => {
-    const a = canvas.getActiveObject();
-    if (!a) return [];
-    return a.type === 'activeSelection' ? a.getObjects() : [a];
-  };
-  function each(fn) {
+  const selObjs = () => { const a = canvas.getActiveObject(); if (!a) return []; return a.type === 'activeSelection' ? a.getObjects() : [a]; };
+  function each(fn, noCommit) {
     const a = canvas.getActiveObject(); if (!a) return;
     selObjs().forEach(fn);
     if (a.type === 'activeSelection') a.addWithUpdate();
-    a.setCoords(); canvas.requestRenderAll(); commit();
+    a.setCoords(); canvas.requestRenderAll(); if (!noCommit) commit(); updateCtx();
+  }
+  const fillOf = o => isLineish(o) ? o.stroke : o.isIcon ? iconColor(o) : o.fill;
+  const iconColor = g => { const c = (g._objects || []).find(x => (x.stroke && x.stroke !== 'none') || (x.fill && x.fill !== 'none')); return c ? (c.stroke && c.stroke !== 'none' ? c.stroke : c.fill) : '#000'; };
+  function setFillOf(o, c) {
+    if (isLineish(o)) o.set('stroke', c || '#000000');
+    else if (o.isIcon) (o._objects || []).forEach(x => { if (x.stroke && x.stroke !== 'none') x.set('stroke', c); if (x.fill && x.fill !== 'none' && x.fill !== '') x.set('fill', c); x.dirty = true; });
+    else o.set('fill', !c ? 'transparent' : typeof c === 'string' ? c : new fabric.Gradient(JSON.parse(JSON.stringify(c))));
+    o.dirty = true;
   }
   function updateCtx() {
     const a = canvas.getActiveObject();
     const objs = selObjs();
     const show = (k, v) => $(`[data-ctx="${k}"]`).classList.toggle('hidden', !v);
-    $('#ctxHint').classList.toggle('hidden', !!a);
-    show('common', !!a);
+    if (cropCtx) { ['text', 'shape', 'image', 'common'].forEach(k => show(k, false)); show('crop', true); $('#ctxEmpty').classList.add('hidden'); return; }
+    show('crop', false);
+    $('#ctxEmpty').classList.toggle('hidden', !!a);
     const allText = objs.length && objs.every(isText);
     const allShape = objs.length && objs.every(isShape);
     const oneImg = objs.length === 1 && isImage(objs[0]);
-    show('text', allText); show('shape', allShape); show('image', oneImg);
-    if (!a) return;
+    show('common', !!a); show('text', allText); show('shape', allShape); show('image', oneImg);
+    if (!a) { updateFloatbar(); return; }
     const o = objs[0];
     if (allText) {
-      $('#fontFamily').value = o.fontFamily;
-      $('#fontSize').value = Math.round(o.fontSize * (o.scaleX || 1));
-      $('#textColor').value = hex(o.fill);
+      $('#fontName').textContent = o.fontFamily; $('#fontName').style.fontFamily = `"${o.fontFamily}"`;
+      $('#fontSize').value = Math.round(o.fontSize * (o.scaleY || 1) * 10) / 10;
+      $('#textColorBar').style.background = cssFill(o.fill);
       $('#tBold').classList.toggle('on', o.fontWeight === 'bold' || +o.fontWeight >= 600);
       $('#tItalic').classList.toggle('on', o.fontStyle === 'italic');
       $('#tUnder').classList.toggle('on', !!o.underline);
-      $('#tAlign').value = o.textAlign;
-      $('#tSpacing').value = o.charSpacing || 0;
-      $('#tLine').value = o.lineHeight || 1.16;
+      $('#tStrike').classList.toggle('on', !!o.linethrough);
+      setIcon($('#tAlign'), { left: 'align-left', center: 'align-center', right: 'align-right', justify: 'align-left-justified' }[o.textAlign] || 'align-center');
     }
     if (allShape) {
-      const strokeOnly = o.type === 'line' || (!o.fill && o.stroke);
-      $('#shapeFill').value = hex(strokeOnly ? o.stroke : o.fill);
-      $('#shapeStroke').value = hex(o.stroke || '#000000');
-      $('#strokeWidth').value = Math.round(o.strokeWidth || 0);
-      $('#radiusWrap').classList.toggle('hidden', !(objs.length === 1 && o.type === 'rect'));
-      if (o.type === 'rect') { $('#shapeRadius').max = Math.round(Math.min(o.width, o.height) / 2); $('#shapeRadius').value = o.rx || 0; }
+      $('#shapeFillDot').style.background = cssFill(fillOf(o));
+      $('#shapeRadiusBtn').classList.toggle('hidden', !(objs.length === 1 && o.type === 'rect'));
+      $('#shapeBorderBtn').classList.toggle('hidden', !!o.isIcon);
     }
-    if (oneImg) {
-      $('#imgGray').classList.toggle('on', (o.filters || []).some(f => f.type === 'Grayscale'));
-      const b = (o.filters || []).find(f => f.type === 'Brightness');
-      $('#imgBright').value = b ? b.brightness : 0;
-    }
-    $('#opacity').value = a.opacity ?? 1;
-    $('#btnGroup').textContent = a.type === 'group' ? 'Desagrupar' : 'Agrupar';
-    $('#btnGroup').classList.toggle('hidden', !(a.type === 'group' || a.type === 'activeSelection'));
-    $('#btnLock').classList.toggle('on', !!a.locked);
+    $('#btnGroup').textContent = a.type === 'group' && !a.isIcon ? 'Desagrupar' : 'Agrupar';
+    $('#btnGroup').classList.toggle('hidden', !((a.type === 'group' && !a.isIcon) || a.type === 'activeSelection'));
+    setIcon($('#btnLock'), a.locked ? 'lock' : 'lock-open'); $('#btnLock').classList.toggle('on', !!a.locked);
+    setIcon($('#fbLock'), a.locked ? 'lock' : 'lock-open');
+    updateFloatbar();
   }
+  function updateCtxSizeOnly() { const o = canvas.getActiveObject(); if (isText(o)) $('#fontSize').value = Math.round(o.fontSize * o.scaleY * 10) / 10; }
   canvas.on('selection:created', () => { updateCtx(); refreshLayers(); });
   canvas.on('selection:updated', () => { updateCtx(); refreshLayers(); });
-  canvas.on('selection:cleared', () => { updateCtx(); refreshLayers(); });
-  canvas.on('object:scaling', e => { if (isText(e.target)) updateCtx(); });
+  canvas.on('selection:cleared', () => { if (cropCtx) return; updateCtx(); refreshLayers(); closeSidepops(true); });
+  canvas.on('object:modified', e => {
+    const o = e.target;
+    if (isText(o) && (o.scaleX !== 1 || o.scaleY !== 1) && Math.abs(o.scaleX - o.scaleY) < 0.001) {
+      o.set({ fontSize: o.fontSize * o.scaleY, width: o.width * o.scaleX, scaleX: 1, scaleY: 1 }); o.setCoords();
+    }
+    updateFloatbar();
+  });
 
+  function setFontSize(v) {
+    v = Math.max(1, Math.min(2000, v));
+    each(o => { const k = o.scaleY || 1; o.set({ fontSize: v / k }); o.initDimensions(); });
+  }
   function setupCtx() {
-    $('#fontFamily').onchange = e => each(o => { o.set('fontFamily', e.target.value); });
-    $('#fontSize').onchange = e => {
-      const v = Math.max(4, +e.target.value || 12);
-      each(o => { const k = o.scaleX || 1; o.set({ fontSize: v, width: o.width * k, scaleX: 1, scaleY: 1 }); });
-    };
-    $('#textColor').oninput = e => each(o => o.set('fill', e.target.value));
-    $('#tBold').onclick = () => { const on = !$('#tBold').classList.contains('on'); each(o => o.set('fontWeight', on ? 'bold' : 'normal')); };
-    $('#tItalic').onclick = () => { const on = !$('#tItalic').classList.contains('on'); each(o => o.set('fontStyle', on ? 'italic' : 'normal')); };
-    $('#tUnder').onclick = () => { const on = !$('#tUnder').classList.contains('on'); each(o => o.set('underline', on)); };
-    $('#tUpper').onclick = () => each(o => {
-      const up = o.text === o.text.toUpperCase();
-      o.set('text', up ? o.text.toLowerCase().replace(/(^|[.!?]\s+|\n)(\p{L})/gu, (m, a, b) => a + b.toUpperCase()) : o.text.toUpperCase());
+    $('#fontBtn').onclick = () => openFontPanel();
+    $('#fontSize').onchange = e => setFontSize(+e.target.value || 12);
+    $('#fsMinus').onclick = () => setFontSize(Math.round((+$('#fontSize').value || 12) - 1));
+    $('#fsPlus').onclick = () => setFontSize(Math.round((+$('#fontSize').value || 12) + 1));
+    $('#textColorBtn').onclick = () => openColorPanel('Cor do texto', selObjs()[0]?.fill, c => each(o => o.set('fill', !c ? '#000000' : typeof c === 'string' ? c : new fabric.Gradient(JSON.parse(JSON.stringify(c))))), true);
+    const toggle = (btn, prop, onV, offV) => () => { const on = !$(btn).classList.contains('on'); each(o => o.set(prop, on ? onV : offV)); };
+    $('#tBold').onclick = toggle('#tBold', 'fontWeight', 'bold', 'normal');
+    $('#tItalic').onclick = toggle('#tItalic', 'fontStyle', 'italic', 'normal');
+    $('#tUnder').onclick = toggle('#tUnder', 'underline', true, false);
+    $('#tStrike').onclick = toggle('#tStrike', 'linethrough', true, false);
+    $('#tCase').onclick = () => each(o => {
+      const t = o.text, up = t === t.toUpperCase();
+      o.set('text', up ? t.toLowerCase().replace(/(^|[.!?]\s+|\n)(\p{L})/gu, (m, a, b) => a + b.toUpperCase()) : t.toUpperCase());
     });
-    $('#tAlign').onchange = e => each(o => o.set('textAlign', e.target.value));
-    $('#tSpacing').oninput = e => each(o => o.set('charSpacing', +e.target.value));
-    $('#tLine').oninput = e => each(o => o.set('lineHeight', +e.target.value));
-
-    $('#shapeFill').oninput = e => each(o => {
-      if (o.type === 'line' || (!o.fill && o.stroke)) o.set('stroke', e.target.value); else o.set('fill', e.target.value);
+    $('#tAlign').onclick = () => { const order = ['left', 'center', 'right', 'justify']; const o = selObjs()[0]; const n = order[(order.indexOf(o.textAlign) + 1) % 4]; each(x => x.set('textAlign', n)); };
+    $('#tSpacingBtn').onclick = () => openPopover($('#tSpacingBtn'), pop => {
+      const o = selObjs()[0];
+      pop.innerHTML = `<label class="field">Espaçamento entre letras <span class="range-val">${o.charSpacing || 0}</span><input type="range" id="pLs" min="-200" max="1200" step="10" value="${o.charSpacing || 0}"></label>
+        <label class="field">Espaçamento entre linhas <span class="range-val">${(o.lineHeight || 1.16).toFixed(2)}</span><input type="range" id="pLh" min="0.5" max="3" step="0.02" value="${o.lineHeight || 1.16}"></label>`;
+      pop.querySelector('#pLs').oninput = e => { e.target.previousElementSibling.textContent = e.target.value; each(x => x.set('charSpacing', +e.target.value), true); };
+      pop.querySelector('#pLh').oninput = e => { e.target.previousElementSibling.textContent = (+e.target.value).toFixed(2); each(x => x.set('lineHeight', +e.target.value), true); };
+      pop.querySelectorAll('input').forEach(i => i.onchange = () => commit());
     });
-    $('#shapeStroke').oninput = e => each(o => { o.set('stroke', e.target.value); if (!o.strokeWidth) o.set('strokeWidth', Math.max(2, 6 * S())); });
-    $('#strokeWidth').onchange = e => each(o => o.set({ strokeWidth: +e.target.value, strokeUniform: true, stroke: o.stroke || '#1c1d24' }));
-    $('#shapeRadius').oninput = e => each(o => { if (o.type === 'rect') o.set({ rx: +e.target.value, ry: +e.target.value }); });
+    $('#tEffectsBtn').onclick = openEffects;
 
-    const setFilter = (o, type, make) => {
-      o.filters = (o.filters || []).filter(f => f.type !== type);
-      const f = make(); if (f) o.filters.push(f);
-      o.applyFilters();
-    };
-    $('#imgGray').onclick = () => {
-      const on = !$('#imgGray').classList.contains('on');
-      each(o => setFilter(o, 'Grayscale', () => on ? new fabric.Image.filters.Grayscale() : null));
-    };
-    $('#imgBright').onchange = e => {
-      const v = +e.target.value;
-      each(o => setFilter(o, 'Brightness', () => v ? new fabric.Image.filters.Brightness({ brightness: v }) : null));
-    };
-    $('#imgBg').onclick = () => { const o = canvas.getActiveObject(); if (isImage(o)) setImageAsBg(o); };
+    $('#shapeFillBtn').onclick = () => openColorPanel('Cor', fillOf(selObjs()[0]), c => each(o => setFillOf(o, c)), !selObjs().some(o => isLineish(o) || o.isIcon));
+    $('#shapeBorderBtn').onclick = () => openPopover($('#shapeBorderBtn'), pop => {
+      const o = selObjs()[0]; const line = isLineish(o);
+      const sw = Math.round(o.strokeWidth || 0), dash = o.strokeDashArray ? (o.strokeDashArray[0] < 1 ? 'dot' : 'dash') : (sw ? 'solid' : 'none');
+      pop.innerHTML = `<h4>Estilo ${line ? 'da linha' : 'do contorno'}</h4><div class="btn-row">
+        ${line ? '' : '<button data-st="none" title="Sem contorno"><i data-ic="x"></i></button>'}
+        <button data-st="solid" title="Contínuo"><svg viewBox="0 0 24 24" width="22"><line x1="2" y1="12" x2="22" y2="12" stroke="#000" stroke-width="2"/></svg></button>
+        <button data-st="dash" title="Tracejado"><svg viewBox="0 0 24 24" width="22"><line x1="2" y1="12" x2="22" y2="12" stroke="#000" stroke-width="2" stroke-dasharray="5 3"/></svg></button>
+        <button data-st="dot" title="Pontilhado"><svg viewBox="0 0 24 24" width="22"><line x1="2" y1="12" x2="22" y2="12" stroke="#000" stroke-width="2.4" stroke-linecap="round" stroke-dasharray="0.1 4"/></svg></button></div>
+        <label class="field">Espessura <span class="range-val">${sw}</span><input type="range" id="pSw" min="0" max="${Math.round(60 * Math.max(1, S()))}" value="${sw}"></label>
+        ${line ? '' : '<button class="btn wide" id="pStrokeColor"><span class="color-dot" style="background:' + cssFill(o.stroke || '#000') + '"></span>Cor do contorno</button>'}`;
+      paintIcons(pop);
+      pop.querySelectorAll('[data-st]').forEach(b => { b.classList.toggle('on', b.dataset.st === dash); b.onclick = () => {
+        const st = b.dataset.st;
+        each(x => {
+          let w = x.strokeWidth || 0;
+          if (st === 'none') { x.set({ strokeWidth: 0, strokeDashArray: null }); return; }
+          if (!w) { w = Math.max(2, 6 * S()); x.set({ strokeWidth: w, stroke: x.stroke || '#0e1318', strokeUniform: true }); }
+          x.set({ strokeDashArray: st === 'dash' ? [w * 3, w * 2] : st === 'dot' ? [0.1, w * 2] : null, strokeLineCap: st === 'dot' ? 'round' : x.strokeLineCap });
+        });
+        pop.querySelectorAll('[data-st]').forEach(z => z.classList.toggle('on', z === b));
+      }; });
+      pop.querySelector('#pSw').oninput = e => { e.target.previousElementSibling.textContent = e.target.value; each(x => x.set({ strokeWidth: +e.target.value, strokeUniform: true, stroke: x.stroke || '#0e1318' }), true); };
+      pop.querySelector('#pSw').onchange = () => commit();
+      const sc = pop.querySelector('#pStrokeColor');
+      if (sc) sc.onclick = () => { closePopover(); openColorPanel('Cor do contorno', o.stroke, c => each(x => x.set({ stroke: c || 'transparent', strokeWidth: x.strokeWidth || Math.max(2, 6 * S()), strokeUniform: true }))); };
+    });
+    $('#shapeRadiusBtn').onclick = () => openPopover($('#shapeRadiusBtn'), pop => {
+      const o = selObjs()[0]; const max = Math.round(Math.min(o.width, o.height) / 2);
+      pop.innerHTML = `<label class="field">Arredondar cantos <span class="range-val">${Math.round(o.rx || 0)}</span><input type="range" min="0" max="${max}" value="${o.rx || 0}"></label>`;
+      const r = pop.querySelector('input'); r.oninput = () => { r.previousElementSibling.textContent = r.value; each(x => x.set({ rx: +r.value, ry: +r.value }), true); }; r.onchange = () => commit();
+    });
 
-    $('#opacity').oninput = e => { const a = canvas.getActiveObject(); if (!a) return; a.set('opacity', +e.target.value); canvas.requestRenderAll(); commit(); };
-    $('#btnDup').onclick = duplicate;
-    $('#btnDel').onclick = removeSelected;
-    $('#btnLock').onclick = () => { const a = canvas.getActiveObject(); if (!a) return; const on = !a.locked; selObjs().forEach(o => applyLock(o, on)); applyLock(a, on); canvas.requestRenderAll(); commit(); updateCtx(); };
-    $('#btnGroup').onclick = () => {
-      const a = canvas.getActiveObject(); if (!a) return;
-      if (a.type === 'activeSelection') { const g = a.toGroup(); g.set({ id: uid() }); }
-      else if (a.type === 'group') a.toActiveSelection();
-      canvas.requestRenderAll(); commit(); updateCtx();
-    };
-    menu($('#btnPos'), $('#posMenu'), act => position(act, 'pos'));
+    $('#imgEditBtn').onclick = openImageEdit;
+    $('#imgCropBtn').onclick = () => startCrop(canvas.getActiveObject());
+    $('#imgShapeBtn').onclick = () => openPopover($('#imgShapeBtn'), pop => {
+      const o = canvas.getActiveObject();
+      pop.innerHTML = '<h4>Forma da imagem</h4><div class="opt-grid">' + [{ shape: 'none', name: 'Original', svg: '<svg viewBox="0 0 100 100"><rect width="100" height="100" fill="#c9cbd3"/></svg>' }, ...D.frames.filter(f => f.shape !== 'rect')]
+        .map(f => `<button class="opt ${(o.frameShape || 'none') === f.shape ? 'on' : ''}" data-sh="${f.shape}"><span class="prev">${f.svg}</span>${f.name}</button>`).join('') + '</div>';
+      pop.querySelectorAll('.prev svg').forEach(s => { s.style.width = '34px'; s.style.height = '34px'; });
+      pop.querySelectorAll('[data-sh]').forEach(b => b.onclick = () => { applyImageShape(o, b.dataset.sh); pop.querySelectorAll('[data-sh]').forEach(z => z.classList.toggle('on', z === b)); });
+    });
+    $('#imgBgBtn').onclick = () => { const o = canvas.getActiveObject(); if (isImage(o)) setImageAsBg(o); };
+    $('#cropDone').onclick = () => finishCrop(true);
+    $('#cropCancel').onclick = () => finishCrop(false);
+
+    $('#btnPos').onclick = openPosition;
+    $('#btnOpacity').onclick = () => openPopover($('#btnOpacity'), pop => {
+      const a = canvas.getActiveObject(); const v = Math.round((a.opacity ?? 1) * 100);
+      pop.innerHTML = `<label class="field">Transparência <span class="range-val">${v}</span><input type="range" min="0" max="100" value="${v}"></label>`;
+      const r = pop.querySelector('input'); r.oninput = () => { r.previousElementSibling.textContent = r.value; a.set('opacity', +r.value / 100); canvas.requestRenderAll(); }; r.onchange = () => commit();
+    });
+    $('#btnFlip').onclick = () => openPopover($('#btnFlip'), pop => {
+      pop.innerHTML = '<div class="menu-in"><button class="btn wide" data-f="x" style="margin-bottom:6px"><i data-ic="flip-horizontal"></i>Virar na horizontal</button><button class="btn wide" data-f="y"><i data-ic="flip-vertical"></i>Virar na vertical</button></div>';
+      paintIcons(pop);
+      pop.querySelectorAll('[data-f]').forEach(b => b.onclick = () => { const a = canvas.getActiveObject(); a.set(b.dataset.f === 'x' ? 'flipX' : 'flipY', !a[b.dataset.f === 'x' ? 'flipX' : 'flipY']); canvas.requestRenderAll(); commit(); });
+    });
+    $('#btnLock').onclick = toggleLock;
+    $('#btnGroup').onclick = toggleGroup;
+    $('#fbDup').onclick = duplicate;
+    $('#fbDel').onclick = removeSelected;
+    $('#fbLock').onclick = toggleLock;
+    $('#fbMore').onclick = e => { const r = e.currentTarget.getBoundingClientRect(); showCtxMenu(r.left, r.bottom + 4); };
   }
 
+  function toggleLock() {
+    const a = canvas.getActiveObject(); if (!a) return;
+    const on = !a.locked; selObjs().forEach(o => applyLock(o, on)); if (a.type === 'activeSelection') applyLock(a, on);
+    canvas.requestRenderAll(); commit(); updateCtx(); toast(on ? 'Elemento bloqueado' : 'Elemento desbloqueado', 1200);
+  }
+  function toggleGroup() {
+    const a = canvas.getActiveObject(); if (!a) return;
+    if (a.type === 'activeSelection') { const g = a.toGroup(); g.set({ id: uid(), name: 'Grupo' }); }
+    else if (a.type === 'group' && !a.isIcon) a.toActiveSelection();
+    canvas.requestRenderAll(); commit(); updateCtx();
+  }
   function applyLock(o, on) {
     o.set({ locked: on, lockMovementX: on, lockMovementY: on, lockRotation: on, lockScalingX: on, lockScalingY: on, hasControls: !on });
     if (isText(o)) o.set('editable', !on);
   }
 
+  // efeitos de texto
+  const EFFECTS = [
+    { k: 'none', n: 'Nenhum' }, { k: 'shadow', n: 'Sombra' }, { k: 'lift', n: 'Elevar' }, { k: 'outline', n: 'Contorno' },
+    { k: 'hollow', n: 'Oco' }, { k: 'neon', n: 'Néon' }, { k: 'background', n: 'Fundo' }, { k: 'glitch', n: 'Falha' }, { k: 'echo', n: 'Eco' }
+  ];
+  function applyEffect(o, k, intensity = 50) {
+    const s = o.fontSize / 100, i = intensity / 50;
+    const base = typeof o.fill === 'string' ? o.fill : '#0e1318';
+    const col = o.effect && o.effect.color || base;
+    o.set({ shadow: null, stroke: null, strokeWidth: 0, paintFirst: 'fill', textBackgroundColor: '', backgroundColor: '' });
+    if (o.effect && o.effect.k === 'hollow' && o.effect.fill) o.set('fill', o.effect.fill);
+    switch (k) {
+      case 'shadow': o.set('shadow', new fabric.Shadow({ color: 'rgba(0,0,0,0.45)', blur: 6 * s * i, offsetX: 6 * s * i, offsetY: 6 * s * i })); break;
+      case 'lift': o.set('shadow', new fabric.Shadow({ color: 'rgba(0,0,0,0.35)', blur: 25 * s * i, offsetX: 0, offsetY: 10 * s * i })); break;
+      case 'outline': o.set({ stroke: '#ffffff', strokeWidth: 6 * s * i, paintFirst: 'stroke', strokeLineJoin: 'round' }); break;
+      case 'hollow': o.set({ stroke: col, strokeWidth: 2.5 * s * i, fill: 'transparent', strokeLineJoin: 'round' }); break;
+      case 'neon': o.set('shadow', new fabric.Shadow({ color: col, blur: 30 * s * i, offsetX: 0, offsetY: 0 })); break;
+      case 'background': o.set({ backgroundColor: '#ffde59' }); break;
+      case 'glitch': o.set('shadow', new fabric.Shadow({ color: '#00ffff', blur: 0, offsetX: -4 * s * i, offsetY: 0 })); o.set({ stroke: '#ff00ff', strokeWidth: 1.5 * s, paintFirst: 'stroke' }); break;
+      case 'echo': o.set('shadow', new fabric.Shadow({ color: 'rgba(0,0,0,0.25)', blur: 0, offsetX: 8 * s * i, offsetY: 8 * s * i })); break;
+    }
+    o.effect = k === 'none' ? null : { k, intensity, color: col, fill: k === 'hollow' ? base : null };
+    o.dirty = true;
+  }
+  function openEffects() {
+    openSidepop('Efeitos', pop => {
+      const o = selObjs()[0]; const curK = o.effect ? o.effect.k : 'none';
+      pop.innerHTML = '<h4>Estilo</h4><div class="opt-grid">' + EFFECTS.map(e => `<button class="opt ${curK === e.k ? 'on' : ''}" data-e="${e.k}"><span class="prev" id="pv-${e.k}">Ag</span>${e.n}</button>`).join('') +
+        `</div><label class="field">Intensidade <span class="range-val" id="effV">${o.effect ? o.effect.intensity : 50}</span><input type="range" id="effI" min="0" max="100" value="${o.effect ? o.effect.intensity : 50}"></label>
+        <h4>Forma</h4><div class="opt-grid"><button class="opt ${o.path ? '' : 'on'}" data-curve="0"><span class="prev">Ag</span>Nenhuma</button><button class="opt ${o.path ? 'on' : ''}" data-curve="1"><span class="prev" style="font-size:14px">⌒ Curvar</span>Curvar</button></div>
+        <label class="field ${o.path ? '' : 'hidden'}" id="curveF">Curvatura <span class="range-val">${o.curve || 50}</span><input type="range" id="curveI" min="-100" max="100" value="${o.curve || 50}"></label>`;
+      const pv = { shadow: 'text-shadow:2px 2px 2px rgba(0,0,0,.45)', lift: 'text-shadow:0 4px 8px rgba(0,0,0,.35)', outline: '-webkit-text-stroke:1px #000;color:#fff',
+        hollow: '-webkit-text-stroke:1px #000;color:transparent', neon: 'color:#ff66c4;text-shadow:0 0 8px #ff66c4', background: 'background:#ffde59;padding:0 4px',
+        glitch: 'text-shadow:-2px 0 #0ff;-webkit-text-stroke:.5px #f0f', echo: 'text-shadow:3px 3px 0 rgba(0,0,0,.25)' };
+      Object.entries(pv).forEach(([k, css]) => { const p = pop.querySelector('#pv-' + k); if (p) p.innerHTML = `<span style="${css}">Ag</span>`; });
+      const apply = k => { each(x => applyEffect(x, k, +pop.querySelector('#effI').value)); pop.querySelectorAll('[data-e]').forEach(z => z.classList.toggle('on', z.dataset.e === k)); };
+      pop.querySelectorAll('[data-e]').forEach(b => b.onclick = () => apply(b.dataset.e));
+      pop.querySelector('#effI').oninput = e => { pop.querySelector('#effV').textContent = e.target.value; const k = selObjs()[0].effect?.k; if (k) each(x => applyEffect(x, k, +e.target.value), true); };
+      pop.querySelector('#effI').onchange = () => commit();
+      pop.querySelectorAll('[data-curve]').forEach(b => b.onclick = () => {
+        const on = b.dataset.curve === '1'; pop.querySelectorAll('[data-curve]').forEach(z => z.classList.toggle('on', z === b));
+        pop.querySelector('#curveF').classList.toggle('hidden', !on);
+        each(x => setCurve(x, on ? (x.curve || 50) : 0));
+      });
+      pop.querySelector('#curveI').oninput = e => { e.target.previousElementSibling.textContent = e.target.value; each(x => setCurve(x, +e.target.value), true); };
+      pop.querySelector('#curveI').onchange = () => commit();
+    });
+  }
+  function setCurve(o, amount) {
+    o.curve = amount;
+    if (!amount) { o.set('path', null); o.initDimensions(); o.setCoords(); return; }
+    const w = Math.max(o.width, o.fontSize * 3), r = w / (Math.abs(amount) / 100 * Math.PI) / 1.2;
+    const sweep = amount > 0 ? 1 : 0, y = amount > 0 ? r : -r;
+    const path = new fabric.Path(`M ${-r} 0 A ${r} ${r} 0 0 ${sweep} ${r} 0`, { visible: false, fill: '', stroke: '' });
+    o.set({ path, pathAlign: 'center', pathSide: amount > 0 ? 'left' : 'right', pathStartOffset: (Math.PI * r - o.width) / 2 > 0 ? (Math.PI * r - measureWidth(o)) / 2 : 0 });
+    void y; o.initDimensions(); o.setCoords();
+  }
+  const measureWidth = o => { try { return o.measureLine(0).width; } catch { return o.width; } };
+  if (!EXTRA.includes('curve')) EXTRA.push('curve');
+
+  // editar imagem
+  const FILTERS = [
+    { k: 'none', n: 'Original', f: () => [] },
+    { k: 'bw', n: 'P&B', f: () => [new fabric.Image.filters.Grayscale()] },
+    { k: 'sepia', n: 'Sépia', f: () => [new fabric.Image.filters.Sepia()] },
+    { k: 'vintage', n: 'Vintage', f: () => [new fabric.Image.filters.Sepia(), new fabric.Image.filters.Contrast({ contrast: -0.1 }), new fabric.Image.filters.Brightness({ brightness: 0.05 })] },
+    { k: 'warm', n: 'Quente', f: () => [new fabric.Image.filters.ColorMatrix({ matrix: [1.12, 0, 0, 0, 0.02, 0, 1.02, 0, 0, 0, 0, 0, 0.88, 0, 0, 0, 0, 0, 1, 0] })] },
+    { k: 'cool', n: 'Frio', f: () => [new fabric.Image.filters.ColorMatrix({ matrix: [0.9, 0, 0, 0, 0, 0, 1.0, 0, 0, 0, 0, 0, 1.15, 0, 0.03, 0, 0, 0, 1, 0] })] },
+    { k: 'drama', n: 'Dramático', f: () => [new fabric.Image.filters.Contrast({ contrast: 0.35 }), new fabric.Image.filters.Saturation({ saturation: -0.3 })] },
+    { k: 'vivid', n: 'Vívido', f: () => [new fabric.Image.filters.Saturation({ saturation: 0.45 }), new fabric.Image.filters.Contrast({ contrast: 0.1 })] },
+    { k: 'fade', n: 'Desvanecer', f: () => [new fabric.Image.filters.Contrast({ contrast: -0.25 }), new fabric.Image.filters.Brightness({ brightness: 0.08 })] }
+  ];
+  const ADJ = [
+    { k: 'Brightness', n: 'Brilho', p: 'brightness', min: -0.6, max: 0.6 },
+    { k: 'Contrast', n: 'Contraste', p: 'contrast', min: -0.6, max: 0.6 },
+    { k: 'Saturation', n: 'Saturação', p: 'saturation', min: -1, max: 1 },
+    { k: 'Blur', n: 'Desfocar', p: 'blur', min: 0, max: 0.6 }
+  ];
+  function rebuildImageFilters(o) {
+    const fl = (FILTERS.find(f => f.k === (o.filterPreset || 'none')) || FILTERS[0]).f();
+    const adj = o.adjust || {};
+    ADJ.forEach(a => { if (adj[a.k]) fl.push(new fabric.Image.filters[a.k]({ [a.p]: adj[a.k] })); });
+    o.filters = fl; o.applyFilters(); canvas.requestRenderAll();
+  }
+  if (!EXTRA.includes('filterPreset')) EXTRA.push('filterPreset', 'adjust');
+  function openImageEdit() {
+    const o = canvas.getActiveObject(); if (!isImage(o)) return;
+    openSidepop('Editar imagem', async pop => {
+      pop.innerHTML = '<h4>Filtros</h4><div class="opt-grid" id="flt"></div><h4>Ajustes</h4>' +
+        ADJ.map(a => { const v = (o.adjust || {})[a.k] || 0; return `<label class="field">${a.n} <span class="range-val">${Math.round(v / a.max * 100)}</span><input type="range" data-k="${a.k}" min="${a.min}" max="${a.max}" step="0.01" value="${v}"></label>`; }).join('') +
+        '<button class="btn wide" id="adjReset">Repor ajustes</button>';
+      const box = pop.querySelector('#flt');
+      const small = document.createElement('canvas'); const src = o.getElement(); const k = 120 / Math.max(src.width, src.height);
+      small.width = Math.max(1, src.width * k); small.height = Math.max(1, src.height * k); small.getContext('2d').drawImage(src, 0, 0, small.width, small.height);
+      for (const f of FILTERS) {
+        const b = el('button', 'opt' + ((o.filterPreset || 'none') === f.k ? ' on' : ''), `<span class="prev"><img alt=""></span>${f.n}`);
+        b.onclick = () => { o.filterPreset = f.k; rebuildImageFilters(o); commit(); box.querySelectorAll('.opt').forEach(z => z.classList.toggle('on', z === b)); };
+        box.appendChild(b);
+        const tmp = new fabric.Image(small); tmp.filters = f.f(); tmp.applyFilters();
+        b.querySelector('img').src = tmp.toDataURL({ format: 'jpeg', quality: 0.8 });
+      }
+      pop.querySelectorAll('input[data-k]').forEach(r => {
+        r.oninput = () => { const a = ADJ.find(x => x.k === r.dataset.k); r.previousElementSibling.textContent = Math.round(+r.value / a.max * 100); o.adjust = { ...(o.adjust || {}), [r.dataset.k]: +r.value }; rebuildImageFilters(o); };
+        r.onchange = () => commit();
+      });
+      pop.querySelector('#adjReset').onclick = () => { o.adjust = {}; rebuildImageFilters(o); commit(); pop.querySelectorAll('input[data-k]').forEach(r => { r.value = 0; r.previousElementSibling.textContent = 0; }); };
+    });
+  }
+
+  // posição
+  function openPosition() {
+    openSidepop('Posição', pop => {
+      const a = canvas.getActiveObject(); if (!a) return;
+      const multi = a.type === 'activeSelection';
+      const r = a.getBoundingRect(true, true);
+      pop.innerHTML = `<h4>Ordenar</h4><div class="opt-grid" style="grid-template-columns:1fr 1fr">
+          <button class="btn" data-p="forward"><i data-ic="arrow-up"></i>Avançar</button><button class="btn" data-p="backward"><i data-ic="arrow-down"></i>Recuar</button>
+          <button class="btn" data-p="front"><i data-ic="chevron-up"></i>Para a frente</button><button class="btn" data-p="back"><i data-ic="chevron-down"></i>Para trás</button></div>
+        <h4>${multi ? 'Alinhar elementos' : 'Alinhar à página'}</h4><div class="opt-grid" style="grid-template-columns:1fr 1fr">
+          <button class="btn" data-p="top"><i data-ic="layout-align-top"></i>Topo</button><button class="btn" data-p="left"><i data-ic="layout-align-left"></i>Esquerda</button>
+          <button class="btn" data-p="vcenter"><i data-ic="layout-align-middle"></i>Meio</button><button class="btn" data-p="hcenter"><i data-ic="layout-align-center"></i>Centro</button>
+          <button class="btn" data-p="bottom"><i data-ic="layout-align-bottom"></i>Fundo</button><button class="btn" data-p="right"><i data-ic="layout-align-right"></i>Direita</button></div>
+        ${multi ? '<h4>Espaçamento</h4><div class="opt-grid" style="grid-template-columns:1fr 1fr"><button class="btn" data-p="distH">Distribuir horizontal</button><button class="btn" data-p="distV">Distribuir vertical</button></div>' : ''}
+        <h4>Avançado</h4><div class="opt-grid" style="grid-template-columns:1fr 1fr">
+          <label class="field">Largura<input type="number" id="pW" value="${Math.round(r.width)}"></label><label class="field">Altura<input type="number" id="pH" value="${Math.round(r.height)}"></label>
+          <label class="field">X<input type="number" id="pX" value="${Math.round(r.left)}"></label><label class="field">Y<input type="number" id="pY" value="${Math.round(r.top)}"></label>
+          <label class="field">Rotação (°)<input type="number" id="pR" value="${Math.round(a.angle || 0)}"></label></div>`;
+      pop.querySelectorAll('.field input').forEach(i => { i.style.cssText = 'padding:7px;border:1px solid var(--line2);border-radius:8px'; });
+      paintIcons(pop);
+      pop.querySelectorAll('[data-p]').forEach(b => b.onclick = () => position(b.dataset.p));
+      const upd = () => {
+        const o = canvas.getActiveObject(); const br = o.getBoundingRect(true, true);
+        const w = +pop.querySelector('#pW').value, h = +pop.querySelector('#pH').value;
+        if (w > 0 && Math.abs(w - br.width) > 0.5) o.scaleX *= w / br.width;
+        if (h > 0 && Math.abs(h - br.height) > 0.5) o.scaleY *= h / br.height;
+        o.rotate(+pop.querySelector('#pR').value || 0); o.setCoords();
+        const nb = o.getBoundingRect(true, true);
+        o.left += (+pop.querySelector('#pX').value) - nb.left; o.top += (+pop.querySelector('#pY').value) - nb.top;
+        o.setCoords(); canvas.requestRenderAll(); commit();
+      };
+      pop.querySelectorAll('#pW,#pH,#pX,#pY,#pR').forEach(i => i.onchange = upd);
+    });
+  }
   function position(act) {
     const a = canvas.getActiveObject(); if (!a) return;
+    const minIdx = () => canvas.getObjects().filter(o => o.isBg || o.isBgImg).length;
+    const items = a.type === 'activeSelection' ? a.getObjects() : null;
+    const move = (o, dx, dy) => { o.left += dx; o.top += dy; o.setCoords(); };
+    if (items && /^(left|right|top|bottom|hcenter|vcenter|distH|distV)$/.test(act)) {
+      const sr = { left: -a.width / 2, top: -a.height / 2, width: a.width, height: a.height };
+      const rects = items.map(o => ({ o, r: o.getBoundingRect(true, true) }));
+      // dentro da seleção, as coordenadas são relativas ao centro do grupo
+      const loc = o => { const w = o.getScaledWidth(), h = o.getScaledHeight(); return { l: o.left - (o.originX === 'center' ? w / 2 : 0), t: o.top - (o.originY === 'center' ? h / 2 : 0), w, h }; };
+      void rects;
+      if (act === 'distH' || act === 'distV') {
+        const key = act === 'distH' ? 'l' : 't', size = act === 'distH' ? 'w' : 'h';
+        const L = items.map(o => ({ o, ...loc(o) })).sort((x, y) => x[key] - y[key]);
+        if (L.length < 3) { toast('Seleciona pelo menos 3 elementos'); return; }
+        const total = L.reduce((s, x) => s + x[size], 0), span = (L[L.length - 1][key] + L[L.length - 1][size]) - L[0][key];
+        const gap = (span - total) / (L.length - 1); let pos = L[0][key];
+        L.forEach(x => { const d = pos - x[key]; if (act === 'distH') move(x.o, d, 0); else move(x.o, 0, d); pos += x[size] + gap; });
+      } else items.forEach(o => {
+        const r = loc(o);
+        if (act === 'left') move(o, sr.left - r.l, 0); if (act === 'right') move(o, sr.left + sr.width - r.l - r.w, 0);
+        if (act === 'hcenter') move(o, -r.l - r.w / 2, 0); if (act === 'top') move(o, 0, sr.top - r.t);
+        if (act === 'bottom') move(o, 0, sr.top + sr.height - r.t - r.h); if (act === 'vcenter') move(o, 0, -r.t - r.h / 2);
+      });
+      a.addWithUpdate(); canvas.requestRenderAll(); commit(); return;
+    }
     const br = a.getBoundingRect(true, true);
-    const move = (dx, dy) => { a.left += dx; a.top += dy; a.setCoords(); };
     switch (act) {
       case 'front': a.bringToFront(); break;
       case 'forward': a.bringForward(); break;
-      case 'backward': {
-        const objs = canvas.getObjects(); const minIdx = objs.filter(o => o.isBg || o.isBgImg).length;
-        if (objs.indexOf(a) > minIdx) a.sendBackwards();
-        break;
-      }
-      case 'back': { const minIdx = canvas.getObjects().filter(o => o.isBg || o.isBgImg).length; canvas.moveTo(a, minIdx); break; }
-      case 'left': move(-br.left, 0); break;
-      case 'hcenter': move(W() / 2 - (br.left + br.width / 2), 0); break;
-      case 'right': move(W() - (br.left + br.width), 0); break;
-      case 'top': move(0, -br.top); break;
-      case 'vcenter': move(0, H() / 2 - (br.top + br.height / 2)); break;
-      case 'bottom': move(0, H() - (br.top + br.height)); break;
-      case 'flipx': a.set('flipX', !a.flipX); break;
-      case 'flipy': a.set('flipY', !a.flipY); break;
+      case 'backward': if (canvas.getObjects().indexOf(a) > minIdx()) a.sendBackwards(); break;
+      case 'back': canvas.moveTo(a, minIdx()); break;
+      case 'left': move(a, -br.left, 0); break;
+      case 'hcenter': move(a, W() / 2 - (br.left + br.width / 2), 0); break;
+      case 'right': move(a, W() - (br.left + br.width), 0); break;
+      case 'top': move(a, 0, -br.top); break;
+      case 'vcenter': move(a, 0, H() / 2 - (br.top + br.height / 2)); break;
+      case 'bottom': move(a, 0, H() - (br.top + br.height)); break;
     }
-    if (a.type === 'activeSelection' && /front|forward|backward|back/.test(act)) {
-      // reordenar seleção múltipla: aplicar a cada objeto
-    }
-    canvas.requestRenderAll(); commit();
+    canvas.requestRenderAll(); commit(); refreshLayers();
   }
 
   function removeSelected() {
     const objs = selObjs().filter(o => !o.locked);
-    if (!objs.length) { if (selObjs().length) toast('Elemento bloqueado'); return; }
+    if (!objs.length) { if (selObjs().length) toast('Elemento bloqueado — desbloqueia-o primeiro'); return; }
     canvas.discardActiveObject();
     objs.forEach(o => canvas.remove(o));
-    canvas.requestRenderAll();
+    canvas.requestRenderAll(); hideFloatbar();
   }
-  function cloneActive(cb) {
-    const a = canvas.getActiveObject(); if (!a) return;
-    a.clone(c => cb(c), EXTRA);
-  }
+  function cloneActive(cb) { const a = canvas.getActiveObject(); if (a) a.clone(c => cb(c), EXTRA.concat(['curve', 'filterPreset', 'adjust'])); }
   function pasteClone(src, offset = 20) {
     src.clone(c => {
       canvas.discardActiveObject();
       c.set({ left: c.left + offset, top: c.top + offset, evented: true });
-      if (c.type === 'activeSelection') {
-        c.canvas = canvas;
-        c.forEachObject(o => { o.set({ id: uid() }); canvas.add(o); });
-        c.setCoords();
-      } else { c.set({ id: uid() }); canvas.add(c); }
+      if (c.type === 'activeSelection') { c.canvas = canvas; c.forEachObject(o => { o.set({ id: uid() }); canvas.add(o); }); c.setCoords(); }
+      else { c.set({ id: uid() }); canvas.add(c); }
       canvas.setActiveObject(c); canvas.requestRenderAll();
-    }, EXTRA);
+    }, EXTRA.concat(['curve', 'filterPreset', 'adjust']));
   }
   function duplicate() { cloneActive(c => pasteClone(c)); }
+  const STYLE_PROPS = ['fill', 'stroke', 'strokeWidth', 'strokeDashArray', 'opacity', 'shadow', 'fontFamily', 'fontWeight', 'fontStyle', 'underline',
+    'linethrough', 'charSpacing', 'lineHeight', 'textAlign', 'backgroundColor', 'paintFirst', 'effect'];
+  function copyStyle() { const o = selObjs()[0]; if (!o) return; styleClip = {}; STYLE_PROPS.forEach(p => { if (o[p] !== undefined) styleClip[p] = o[p] && o[p].toObject ? o[p].toObject() : o[p]; }); if (isText(o)) styleClip.fontSize = o.fontSize * o.scaleY; toast('Estilo copiado'); }
+  function pasteStyle() {
+    if (!styleClip) return;
+    each(o => {
+      Object.entries(styleClip).forEach(([k, v]) => {
+        if (!isText(o) && /^(font|charSpacing|lineHeight|textAlign|underline|linethrough)/.test(k)) return;
+        if (k === 'fontSize') { o.set('fontSize', v / (o.scaleY || 1)); return; }
+        if (k === 'shadow') { o.set('shadow', v ? new fabric.Shadow(v) : null); return; }
+        if ((k === 'fill' || k === 'stroke') && v && typeof v === 'object') { o.set(k, new fabric.Gradient(v)); return; }
+        o.set(k, v);
+      });
+      o.initDimensions && o.initDimensions();
+    });
+  }
 
-  // ---------- menus ----------
-  function menu(btn, m, onPick) {
-    btn.addEventListener('click', e => {
-      e.stopPropagation();
-      const open = m.classList.contains('hidden');
-      $$('.menu').forEach(x => x.classList.add('hidden'));
-      if (!open) return;
-      m.classList.remove('hidden');
-      const r = btn.getBoundingClientRect();
-      const mw = m.offsetWidth;
-      m.style.top = (r.bottom + 6) + 'px';
-      m.style.left = Math.max(8, Math.min(window.innerWidth - mw - 8, r.left)) + 'px';
-    });
-    m.addEventListener('click', e => {
-      const b = e.target.closest('button'); if (!b) return;
-      m.classList.add('hidden');
-      onPick(b.dataset.pos || b.dataset.exp);
-    });
+  // ---------- barra flutuante ----------
+  function hideFloatbar() { $('#floatbar').classList.add('hidden'); }
+  function updateFloatbar() {
+    const fb = $('#floatbar'); const a = canvas.getActiveObject();
+    if (!a || cropCtx || a.isEditing || drawMode || $('#editor').classList.contains('hidden')) { fb.classList.add('hidden'); return; }
+    const br = a.getBoundingRect();
+    const cr = canvas.upperCanvasEl.getBoundingClientRect(), wr = $('#workspace').getBoundingClientRect();
+    fb.classList.remove('hidden');
+    const fw = fb.offsetWidth;
+    let x = cr.left + br.left + br.width / 2 - fw / 2, y = cr.top + br.top - 56;
+    if (y < wr.top + 6) y = cr.top + br.top + br.height + 52;
+    x = Math.max(wr.left + 6, Math.min(wr.right - fw - 6, x));
+    if (y > wr.bottom - 50 || y < wr.top) { fb.classList.add('hidden'); return; }
+    fb.style.left = x + 'px'; fb.style.top = y + 'px';
   }
-  document.addEventListener('click', e => { if (!e.target.closest('.menu')) $$('.menu').forEach(x => x.classList.add('hidden')); });
+  canvas.on('text:editing:entered', hideFloatbar);
+  canvas.on('text:editing:exited', updateFloatbar);
 
-  // ---------- páginas ----------
-  function renderPages() {
-    const box = $('#pages'); box.innerHTML = '';
-    doc.pages.forEach((p, i) => {
-      const b = document.createElement('button'); b.className = 'page-thumb' + (i === cur ? ' active' : '');
-      b.style.aspectRatio = `${W()} / ${H()}`;
-      b.innerHTML = `${p.thumb ? `<img src="${p.thumb}" alt="">` : ''}<b>${i + 1}</b>`;
-      b.onclick = () => gotoPage(i);
-      box.appendChild(b);
+  // ---------- menu de contexto ----------
+  function showCtxMenu(x, y) {
+    const m = $('#ctxMenu'); const a = canvas.getActiveObject();
+    const items = a ? [
+      ['copy', 'Copiar', 'Ctrl+C', 'clipboard'], ['paste', 'Colar', 'Ctrl+V', 'clipboard'], ['dup', 'Duplicar', 'Ctrl+D', 'copy'], ['del', 'Eliminar', 'Del', 'trash', 'danger'], '-',
+      ['copystyle', 'Copiar estilo', '', 'palette'], ['pastestyle', 'Colar estilo', '', 'palette'], '-',
+      ['front', 'Trazer para a frente', 'Ctrl+Shift+]', 'chevron-up'], ['forward', 'Avançar', 'Ctrl+]', 'arrow-up'], ['backward', 'Recuar', 'Ctrl+[', 'arrow-down'], ['back', 'Enviar para trás', 'Ctrl+Shift+[', 'chevron-down'], '-',
+      ['hcenter', 'Centrar na página', '', 'layout-align-center'], ['lock', a.locked ? 'Desbloquear' : 'Bloquear', '', a.locked ? 'lock-open' : 'lock'],
+      ...(a.type === 'activeSelection' || (a.type === 'group' && !a.isIcon) ? [['group', a.type === 'group' ? 'Desagrupar' : 'Agrupar', 'Ctrl+G', 'layers-subtract']] : []),
+      ...(isImage(a) ? [['crop', 'Recortar imagem', 'Duplo clique', 'crop'], ['asbg', 'Definir imagem como fundo', '', 'background']] : [])
+    ] : [['paste', 'Colar', 'Ctrl+V', 'clipboard'], ['selall', 'Selecionar tudo', 'Ctrl+A', 'arrows-maximize'], ['bgcolor', 'Cor de fundo', '', 'palette'], ['addpage', 'Adicionar página', '', 'plus']];
+    m.innerHTML = items.map(it => it === '-' ? '<hr>' : `<button data-a="${it[0]}" class="${it[4] || ''}"><i data-ic="${it[3]}"></i>${it[1]}<kbd>${it[2]}</kbd></button>`).join('');
+    paintIcons(m);
+    m.classList.remove('hidden');
+    m.style.left = Math.min(x, window.innerWidth - m.offsetWidth - 8) + 'px';
+    m.style.top = Math.min(y, window.innerHeight - m.offsetHeight - 8) + 'px';
+    m.onclick = e => {
+      const b = e.target.closest('button'); if (!b) return; m.classList.add('hidden');
+      ({ copy: () => cloneActive(c => { clipboard = c; }), paste: () => clipboard && pasteClone(clipboard), dup: duplicate, del: removeSelected,
+        copystyle: copyStyle, pastestyle: pasteStyle, lock: toggleLock, group: toggleGroup, crop: () => startCrop(a), asbg: () => setImageAsBg(a),
+        selall: selectAll, bgcolor: () => $('#ctxBgColor').click(), addpage: () => pageAction('add', cur) }[b.dataset.a] || (() => position(b.dataset.a)))();
+    };
+  }
+  canvas.on('mouse:down', opt => {
+    $('#ctxMenu').classList.add('hidden');
+    if (opt.e.button === 2) {
+      if (opt.target && !opt.target.isBg && !canvas.getActiveObjects().includes(opt.target)) { canvas.setActiveObject(opt.target); canvas.requestRenderAll(); }
+      showCtxMenu(opt.e.clientX, opt.e.clientY);
+    }
+  });
+  function selectAll() {
+    canvas.discardActiveObject();
+    const objs = userObjects().filter(o => o.visible !== false && !o.locked);
+    if (objs.length) { canvas.setActiveObject(new fabric.ActiveSelection(objs, { canvas })); canvas.requestRenderAll(); }
+  }
+
+  // ---------- popovers / painéis laterais ----------
+  function openPopover(anchor, build, dir) {
+    const pop = $('#popover');
+    if (!pop.classList.contains('hidden') && pop._anchor === anchor) { closePopover(); return; }
+    pop._anchor = anchor; pop.innerHTML = ''; build(pop); pop.classList.remove('hidden');
+    const r = anchor.getBoundingClientRect();
+    const top = dir === 'up' ? r.top - pop.offsetHeight - 8 : r.bottom + 8;
+    pop.style.top = Math.max(8, top) + 'px';
+    pop.style.left = Math.max(8, Math.min(window.innerWidth - pop.offsetWidth - 8, r.left)) + 'px';
+  }
+  function closePopover() { const p = $('#popover'); p.classList.add('hidden'); p._anchor = null; }
+  document.addEventListener('mousedown', e => {
+    if (!e.target.closest('#popover') && !e.target.closest('.ctxbar') && !e.target.closest('.bottombar')) closePopover();
+    if (!e.target.closest('.menu') && !e.target.closest('.dropdown')) $$('.menu').forEach(m => { if (m.id !== 'ctxMenu' || !e.target.closest('.canvas-container')) m.classList.add('hidden'); });
+  });
+  let sidepopEl = null;
+  function openSidepop(title, build) {
+    closeSidepops();
+    const sp = el('div', 'sidepop', `<div class="sidepop-head"><b>${title}</b><button class="sq"><i data-ic="x"></i></button></div><div class="sp-body"></div>`);
+    sp.querySelector('.sq').onclick = () => closeSidepops();
+    document.body.appendChild(sp); paintIcons(sp);
+    sidepopEl = sp; build(sp.querySelector('.sp-body')); paintIcons(sp);
+    positionSidepop(sp);
+  }
+  function positionSidepop(sp) { const p = $('#panel'), r = (p.classList.contains('collapsed') ? $('.rail') : p).getBoundingClientRect(); sp.style.left = (r.right + 8) + 'px'; }
+  function closeSidepops(keepColor) {
+    if (sidepopEl) { sidepopEl.remove(); sidepopEl = null; }
+    if (!keepColor) { $('#colorPanel').classList.add('hidden'); $('#fontPanel').classList.add('hidden'); }
+    else { $('#colorPanel').classList.add('hidden'); $('#fontPanel').classList.add('hidden'); }
+  }
+
+  // painel de cor
+  let colorCb = null;
+  function docColors() {
+    const set = new Set();
+    canvas.getObjects().forEach(o => {
+      [o.fill, o.stroke].forEach(c => { const h = hex(c); if (h) set.add(h); });
+      if (o.fill && o.fill.colorStops) o.fill.colorStops.forEach(s => { const h = hex(s.color); if (h) set.add(h); });
+      if (o.isIcon) { const h = hex(iconColor(o)); if (h) set.add(h); }
     });
+    return [...set].slice(0, 21);
   }
-  function scheduleThumb() {
-    clearTimeout(thumbTimer);
-    thumbTimer = setTimeout(() => {
-      if (!doc) return;
-      const mult = 130 / (H() * zoom);
-      try { doc.pages[cur].thumb = canvas.toDataURL({ format: 'jpeg', quality: 0.7, multiplier: mult }); } catch { /* imagem externa */ }
-      renderPages();
-    }, 350);
+  function openColorPanel(title, current, cb, allowGrad) {
+    closeSidepops(); colorCb = cb;
+    const p = $('#colorPanel'); $('#colorPanelTitle').textContent = title;
+    const mk = (box, list) => { box.innerHTML = ''; list.forEach(c => { const d = el('div', 'swatch'); d.style.background = cssFill(c); d.title = typeof c === 'string' ? c : 'Gradiente'; d.onclick = () => colorCb && colorCb(c); box.appendChild(d); }); };
+    mk($('#docColors'), docColors()); mk($('#defColors'), D.colors);
+    mk($('#defGradients'), allowGrad ? D.gradients : []);
+    $('#defGradients').previousElementSibling.classList.toggle('hidden', !allowGrad);
+    const h = hex(typeof current === 'string' ? current : null); $('#colorCustom').value = h || '#7b3ff2'; $('#colorHex').value = h || '';
+    p.classList.remove('hidden'); positionSidepop(p);
   }
-  function gotoPage(i, cb) {
-    flushCommitNow(); savePage();
-    cur = Math.max(0, Math.min(doc.pages.length - 1, i));
-    undoStack = []; redoStack = [];
-    loadJSON(doc.pages[cur].json, () => { savePage(); updateUndoButtons(); renderPages(); refreshLayers(); updateCtx(); scheduleThumb(); cb && cb(); });
-  }
-  $('#pageAdd').onclick = () => { flushCommitNow(); savePage(); doc.pages.splice(cur + 1, 0, { json: null, thumb: null }); gotoPage(cur + 1); scheduleAutosave(); };
-  $('#pageDup').onclick = () => { flushCommitNow(); savePage(); const p = doc.pages[cur]; doc.pages.splice(cur + 1, 0, { json: p.json, thumb: p.thumb }); gotoPage(cur + 1); scheduleAutosave(); };
-  $('#pageDel').onclick = () => {
-    if (doc.pages.length < 2) { toast('O design precisa de pelo menos uma página'); return; }
-    doc.pages.splice(cur, 1); cur = Math.min(cur, doc.pages.length - 1);
-    undoStack = []; redoStack = [];
-    loadJSON(doc.pages[cur].json, () => { renderPages(); updateUndoButtons(); refreshLayers(); scheduleAutosave(); });
+  $('#colorPanelClose').onclick = () => $('#colorPanel').classList.add('hidden');
+  $('#colorCustom').oninput = e => { colorCb && colorCb(e.target.value); $('#colorHex').value = e.target.value; };
+  $('#colorHex').onchange = e => { let v = e.target.value.trim(); if (/^[0-9a-f]{3,8}$/i.test(v)) v = '#' + v; if (hex(v)) colorCb && colorCb(hex(v)); };
+  $('#colorNone').onclick = () => colorCb && colorCb(null);
+  $('#eyeDropper').onclick = async () => {
+    if (!window.EyeDropper) { toast('Conta-gotas não suportado neste sistema'); return; }
+    try { const r = await new window.EyeDropper().open(); colorCb && colorCb(r.sRGBHex); $('#colorCustom').value = r.sRGBHex; } catch { /* cancelado */ }
   };
-  const movePage = d => {
-    const j = cur + d; if (j < 0 || j >= doc.pages.length) return;
-    flushCommitNow(); savePage();
-    [doc.pages[cur], doc.pages[j]] = [doc.pages[j], doc.pages[cur]]; cur = j; renderPages(); scheduleAutosave();
-  };
-  $('#pageLeft').onclick = () => movePage(-1);
-  $('#pageRight').onclick = () => movePage(1);
+
+  // painel de fontes
+  function openFontPanel() {
+    closeSidepops();
+    const p = $('#fontPanel'); p.classList.remove('hidden'); positionSidepop(p);
+    renderFontList(''); $('#fontSearch').value = ''; setTimeout(() => $('#fontSearch').focus(), 0);
+  }
+  function renderFontList(q) {
+    q = norm(q); const curF = selObjs()[0]?.fontFamily;
+    const ul = $('#fontList'); ul.innerHTML = '';
+    const add = (f, sub) => { if (q && !norm(f).includes(q)) return; const li = el('li', f === curF ? 'on' : ''); li.innerHTML = `<span style="font-family:'${f}'">${f}</span><small>${sub}</small>`; li.onclick = () => { applyFont(selObjs().filter(isText), f); $('#fontName').textContent = f; ul.querySelectorAll('li').forEach(x => x.classList.toggle('on', x === li)); }; ul.appendChild(li); };
+    ul.appendChild(el('li', 'sep', 'Fontes incluídas'));
+    D.bundled.forEach(f => add(f.family, f.weights.length > 1 ? `${f.weights.length} pesos` : ''));
+    ul.appendChild(el('li', 'sep', 'Fontes do Windows'));
+    D.systemFonts.forEach(f => add(f, ''));
+  }
+  $('#fontSearch').oninput = e => renderFontList(e.target.value);
+  $('#fontPanelClose').onclick = () => $('#fontPanel').classList.add('hidden');
 
   // ---------- guardar / abrir ----------
   function serialize() {
     flushCommitNow(); savePage();
     return JSON.stringify({
-      app: 'JR Studio', version: 1, name: doc.name, width: W(), height: H(),
-      pages: doc.pages.map(p => (p.json ? JSON.parse(p.json) : null)), uploads: doc.uploads || []
+      app: 'JR Studio', version: 2, name: doc.name, width: W(), height: H(),
+      pages: doc.pages.map(p => ({ title: p.title || '', canvas: p.json ? JSON.parse(p.json) : null })), uploads: doc.uploads || []
     });
   }
   async function saveDesign(saveAs) {
+    if (cropCtx) finishCrop(true);
     const data = serialize();
     const r = native
       ? await native.save({ defaultName: safeName(doc.name) + '.jrstudio', filters: [{ name: 'Design JR Studio', extensions: ['jrstudio'] }], data, filePath: saveAs ? null : doc.filePath })
@@ -704,8 +1441,11 @@
     try { d = JSON.parse(text); } catch { toast('Ficheiro inválido'); return; }
     if (!d || !d.width || !Array.isArray(d.pages)) { toast('Este ficheiro não é um design do JR Studio'); return; }
     doc = { name: d.name || 'Design', width: d.width, height: d.height, uploads: d.uploads || [], filePath,
-      pages: d.pages.map(p => ({ json: p ? JSON.stringify(p) : null, thumb: null })) };
-    if (!doc.pages.length) doc.pages.push({ json: null, thumb: null });
+      pages: d.pages.map(p => {
+        const c = p && p.canvas !== undefined ? p.canvas : p; // compatível com a versão 1
+        return { ...blankPage(), json: c ? JSON.stringify(c) : null, title: (p && p.title) || '' };
+      }) };
+    if (!doc.pages.length) doc.pages.push(blankPage());
     cur = 0;
     openEditor(true);
   }
@@ -715,86 +1455,111 @@
     inp.onchange = async () => { const f = inp.files[0]; if (f) openFromText(await f.text(), null); };
     inp.click();
   }
-  async function buildThumbsAll() {
-    for (let i = 0; i < doc.pages.length; i++) {
-      if (doc.pages[i].thumb) continue;
-      doc.pages[i].thumb = await renderJSONToURL(doc.pages[i].json, 130 / H(), 'jpeg', 0.7);
-    }
-    renderPages();
+  function scheduleThumb() {
+    clearTimeout(thumbTimer);
+    thumbTimer = setTimeout(() => {
+      if (!doc) return;
+      try { doc.pages[cur].thumb = canvas.toDataURL({ format: 'jpeg', quality: 0.7, multiplier: 200 / (Math.max(W(), H()) * zoom) }); } catch { /* */ }
+    }, 400);
   }
-
   function scheduleAutosave() {
     clearTimeout(autosaveTimer);
     autosaveTimer = setTimeout(async () => {
-      if (!doc) return;
+      if (!doc || cropCtx) return;
       try {
         const payload = JSON.parse(serialize());
         payload.filePath = doc.filePath; payload.thumb = doc.pages[0].thumb; payload.savedAt = Date.now();
         const s = JSON.stringify(payload);
-        if (native) await native.autosaveWrite(s);
-        else { try { localStorage.setItem('jrstudio-autosave', s); } catch { /* sem espaço */ } }
+        if (native) await native.autosaveWrite(s); else { try { localStorage.setItem('jrstudio-autosave', s); } catch { /* */ } }
       } catch (e) { console.warn('autosave', e); }
     }, 1500);
   }
-  async function readAutosave() {
-    try { return native ? await native.autosaveRead() : localStorage.getItem('jrstudio-autosave'); } catch { return null; }
-  }
+  async function readAutosave() { try { return native ? await native.autosaveRead() : localStorage.getItem('jrstudio-autosave'); } catch { return null; } }
 
   // ---------- exportar ----------
-  async function exportAs(kind) {
+  $('#exportScale').oninput = e => { $('#exportScaleVal').textContent = e.target.value + '×'; };
+  $('#exportType').onchange = e => { $('#exportTransparent').closest('label').classList.toggle('hidden', e.target.value !== 'png'); $('#exportPages').closest('label').classList.toggle('hidden', e.target.value === 'pdf'); };
+  $('#btnExport').onclick = e => {
+    e.stopPropagation(); const m = $('#exportMenu'); const open = m.classList.contains('hidden'); $$('.menu').forEach(x => x.classList.add('hidden'));
+    if (!open) return; m.classList.remove('hidden');
+    const r = $('#btnExport').getBoundingClientRect(); m.style.top = (r.bottom + 8) + 'px'; m.style.left = (r.right - m.offsetWidth) + 'px';
+    $('#exportPages').closest('label').classList.toggle('hidden', doc.pages.length < 2 || $('#exportType').value === 'pdf');
+  };
+  $('#btnDoExport').onclick = () => { $('#exportMenu').classList.add('hidden'); exportAs($('#exportType').value, $('#exportPages').value, +$('#exportScale').value, $('#exportTransparent').checked); };
+  async function exportAs(kind, pages = 'all', scale = 1, transparent = false) {
+    if (cropCtx) finishCrop(true);
     flushCommitNow(); savePage();
-    const scale = +$('#exportScale').value || 1;
     const base = safeName(doc.name);
     canvas.discardActiveObject(); canvas.requestRenderAll();
+    const list = (kind === 'pdf' || pages === 'all') ? doc.pages.map((_, i) => i) : [cur];
     try {
       if (kind === 'png' || kind === 'jpg') {
-        const fmt = kind === 'png' ? 'png' : 'jpeg';
-        const url = await renderJSONToURL(doc.pages[cur].json, scale, fmt, 0.92);
-        const name = `${base}${doc.pages.length > 1 ? '-p' + (cur + 1) : ''}.${kind}`;
-        const r = await saveOut({ name, filters: [{ name: kind.toUpperCase(), extensions: [kind] }], data: dataURLtoB64(url), encoding: 'base64', mime: 'image/' + fmt });
-        if (r) toast('Exportado: ' + (r.split(/[\\/]/).pop()));
-      } else if (kind === 'png-all') {
-        const folder = native ? await native.chooseFolder() : null;
-        if (native && !folder) return;
-        for (let i = 0; i < doc.pages.length; i++) {
-          const url = await renderJSONToURL(doc.pages[i].json, scale, 'png');
-          const name = `${base}-p${i + 1}.png`;
-          if (native) await native.writeInFolder({ folder, name, data: dataURLtoB64(url) });
-          else download(name, b64toBlob(dataURLtoB64(url), 'image/png'));
+        const fmt = kind === 'png' ? 'png' : 'jpeg', mime = 'image/' + fmt;
+        if (list.length === 1) {
+          toast('A preparar…', 8000);
+          const url = await renderJSONToURL(doc.pages[list[0]].json, scale, fmt, 0.92, transparent && kind === 'png');
+          const name = `${base}${doc.pages.length > 1 ? '-' + (list[0] + 1) : ''}.${kind}`;
+          const r = await saveOut({ name, filters: [{ name: kind.toUpperCase(), extensions: [kind] }], data: dataURLtoB64(url), encoding: 'base64', mime });
+          if (r) toast('Transferido: ' + String(r).split(/[\\/]/).pop());
+        } else {
+          const folder = native ? await native.chooseFolder() : null;
+          if (native && !folder) return;
+          toast('A preparar páginas…', 20000);
+          for (const i of list) {
+            const url = await renderJSONToURL(doc.pages[i].json, scale, fmt, 0.92, transparent && kind === 'png');
+            const name = `${base}-${i + 1}.${kind}`;
+            if (native) await native.writeInFolder({ folder, name, data: dataURLtoB64(url) });
+            else download(name, b64toBlob(dataURLtoB64(url), mime));
+          }
+          toast(`${list.length} páginas transferidas`);
         }
-        toast(`${doc.pages.length} páginas exportadas`);
       } else if (kind === 'pdf') {
-        toast('A gerar PDF…', 10000);
+        toast('A gerar PDF…', 20000);
         const { jsPDF } = window.jspdf;
         const orient = W() >= H() ? 'landscape' : 'portrait';
         const pdf = new jsPDF({ orientation: orient, unit: 'px', format: [W(), H()], hotfixes: ['px_scaling'], compress: true });
-        for (let i = 0; i < doc.pages.length; i++) {
+        for (const [n, i] of list.entries()) {
           const url = await renderJSONToURL(doc.pages[i].json, Math.max(scale, 1.5), 'jpeg', 0.93);
-          if (i > 0) pdf.addPage([W(), H()], orient);
+          if (n > 0) pdf.addPage([W(), H()], orient);
           pdf.addImage(url, 'JPEG', 0, 0, W(), H(), undefined, 'FAST');
         }
         const buf = new Uint8Array(pdf.output('arraybuffer'));
         const r = await saveOut({ name: base + '.pdf', filters: [{ name: 'PDF', extensions: ['pdf'] }], data: buf, encoding: 'binary', mime: 'application/pdf' });
-        if (r) toast('PDF exportado');
+        if (r) toast('PDF transferido');
       } else if (kind === 'svg') {
+        const i = list[0]; await ensureFonts(doc.pages[i].json);
         const svg = await new Promise(res => {
           const sc = new fabric.StaticCanvas(document.createElement('canvas'), { width: W(), height: H(), enableRetinaScaling: false });
-          sc.loadFromJSON(doc.pages[cur].json || { objects: [] }, () => { const s = sc.toSVG(); sc.dispose(); res(s); });
+          sc.loadFromJSON(doc.pages[i].json || { objects: [] }, () => { const s = sc.toSVG(); sc.dispose(); res(s); });
         });
         const r = await saveOut({ name: base + '.svg', filters: [{ name: 'SVG', extensions: ['svg'] }], data: svg, mime: 'image/svg+xml' });
-        if (r) toast('SVG exportado');
+        if (r) toast('SVG transferido');
       }
     } catch (e) { console.error(e); toast('Erro ao exportar: ' + e.message, 5000); }
   }
-  menu($('#btnExport'), $('#exportMenu'), exportAs);
-  $('#exportScale').addEventListener('click', e => e.stopPropagation());
+
+  // ---------- apresentar ----------
+  let presIdx = 0;
+  async function present(start = cur) {
+    flushCommitNow(); savePage();
+    presIdx = start; $('#present').classList.remove('hidden');
+    try { await document.documentElement.requestFullscreen(); } catch { /* */ }
+    showPresent();
+  }
+  async function showPresent() {
+    const m = Math.min(screen.width / W(), screen.height / H()) * (window.devicePixelRatio || 1);
+    $('#presentImg').src = await renderJSONToURL(doc.pages[presIdx].json, m, 'jpeg', 0.92);
+  }
+  function endPresent() { $('#present').classList.add('hidden'); if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); }
+  $('#present').onclick = () => { if (presIdx < doc.pages.length - 1) { presIdx++; showPresent(); } else endPresent(); };
+  document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement) $('#present').classList.add('hidden'); });
 
   // ---------- redimensionar ----------
   function openResize() {
     const list = $('#resizePresets'); list.innerHTML = '';
     D.presets.forEach(p => {
-      const b = document.createElement('button'); b.innerHTML = `<b>${p.name}</b><br>${p.w} × ${p.h}`;
-      b.onclick = () => { $('#resizeW').value = p.w; $('#resizeH').value = p.h; };
+      const b = el('button', '', `<b>${p.name}</b><br>${p.w} × ${p.h} px`);
+      b.onclick = () => { $('#resizeW').value = p.w; $('#resizeH').value = p.h; list.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); };
       list.appendChild(b);
     });
     $('#resizeW').value = W(); $('#resizeH').value = H();
@@ -803,71 +1568,97 @@
   function doResize() {
     const nw = Math.round(+$('#resizeW').value), nh = Math.round(+$('#resizeH').value);
     if (!(nw >= 50 && nh >= 50 && nw <= 8000 && nh <= 8000)) { toast('Tamanho entre 50 e 8000 px'); return; }
+    if (cropCtx) finishCrop(true);
     flushCommitNow(); savePage();
     const scaleContent = $('#resizeScale').checked;
-    const k = Math.min(nw / W(), nh / H());
-    const dx = (nw - W() * k) / 2, dy = (nh - H() * k) / 2;
+    const k = Math.min(nw / W(), nh / H()), dx = (nw - W() * k) / 2, dy = (nh - H() * k) / 2;
     doc.pages.forEach(p => {
       if (!p.json) return;
       const j = JSON.parse(p.json);
       j.objects.forEach(o => {
         if (o.isBg) { Object.assign(o, { left: 0, top: 0, width: nw, height: nh, scaleX: 1, scaleY: 1 }); return; }
+        if (o.isBgImg) { const kk = Math.max(nw / o.width, nh / o.height); Object.assign(o, { left: nw / 2, top: nh / 2, scaleX: kk, scaleY: kk }); return; }
         if (!scaleContent) return;
         o.left = o.left * k + dx; o.top = o.top * k + dy;
         o.scaleX = (o.scaleX || 1) * k; o.scaleY = (o.scaleY || 1) * k;
       });
-      p.json = JSON.stringify(j); p.thumb = null;
+      p.json = JSON.stringify(j); p.thumb = null; p.preview = null;
     });
     doc.width = nw; doc.height = nh;
     $('#resizeModal').classList.add('hidden');
-    $('#docSize').textContent = `${nw} × ${nh} px`;
-    gotoPage(cur, () => { fit(); buildThumbsAll(); renderTemplateThumbs(); scheduleAutosave(); });
+    tplKey = '';
+    gotoPage(cur, () => { fit(); renderTemplateThumbs(); scheduleAutosave(); toast(`Redimensionado para ${nw} × ${nh} px`); });
   }
   $('#btnResize').onclick = openResize;
   $('#resizeCancel').onclick = () => $('#resizeModal').classList.add('hidden');
   $('#resizeOk').onclick = doResize;
 
+  // ---------- grelha de páginas ----------
+  function openGrid() {
+    flushCommitNow(); savePage(); capturePreview();
+    const g = $('#gridPages'); g.innerHTML = '';
+    doc.pages.forEach((p, i) => {
+      const b = el('button', i === cur ? 'active' : '', `<img alt=""><span>${i + 1}${p.title ? ' · ' + p.title : ''}</span>`);
+      b.querySelector('img').src = p.preview || p.thumb || '';
+      b.onclick = () => { $('#gridModal').classList.add('hidden'); gotoPage(i); };
+      g.appendChild(b);
+    });
+    $('#gridModal').classList.remove('hidden');
+  }
+  $('#btnPagesGrid').onclick = openGrid;
+  $('#gridClose').onclick = () => $('#gridModal').classList.add('hidden');
+  $$('[data-close]').forEach(b => b.onclick = () => $('#' + b.dataset.close).classList.add('hidden'));
+
   // ---------- teclado / área de transferência ----------
   const typing = e => /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName) || (canvas.getActiveObject() && canvas.getActiveObject().isEditing);
   document.addEventListener('keydown', e => {
+    if (!$('#present').classList.contains('hidden')) {
+      if (e.key === 'ArrowRight' || e.key === ' ' || e.key === 'PageDown') { if (presIdx < doc.pages.length - 1) { presIdx++; showPresent(); } }
+      else if (e.key === 'ArrowLeft' || e.key === 'PageUp') { if (presIdx > 0) { presIdx--; showPresent(); } }
+      else if (e.key === 'Escape') endPresent();
+      return;
+    }
     if ($('#editor').classList.contains('hidden')) return;
     const ctrl = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
     if (ctrl && k === 's') { e.preventDefault(); saveDesign(e.shiftKey); return; }
     if (ctrl && k === 'o') { e.preventDefault(); openDesign(); return; }
+    if (ctrl && e.altKey && k === 'p') { e.preventDefault(); present(); return; }
+    if (cropCtx) { if (k === 'enter') finishCrop(true); if (k === 'escape') finishCrop(false); return; }
     if (typing(e)) return;
+    const a = canvas.getActiveObject();
     if (ctrl && k === 'z' && !e.shiftKey) { e.preventDefault(); undo(); }
     else if (ctrl && (k === 'y' || (k === 'z' && e.shiftKey))) { e.preventDefault(); redo(); }
     else if (ctrl && k === 'd') { e.preventDefault(); duplicate(); }
-    else if (ctrl && k === 'a') {
-      e.preventDefault(); canvas.discardActiveObject();
-      const objs = userObjects().filter(o => o.visible !== false);
-      if (objs.length) { canvas.setActiveObject(new fabric.ActiveSelection(objs, { canvas })); canvas.requestRenderAll(); }
-    }
-    else if (ctrl && k === 'g') { e.preventDefault(); $('#btnGroup').click(); }
+    else if (ctrl && k === 'a') { e.preventDefault(); selectAll(); }
+    else if (ctrl && k === 'g') { e.preventDefault(); if (e.shiftKey ? a && a.type === 'group' : a && a.type === 'activeSelection') toggleGroup(); }
+    else if (ctrl && (k === 'b' || k === 'i' || k === 'u') && selObjs().length && selObjs().every(isText)) { e.preventDefault(); ({ b: $('#tBold'), i: $('#tItalic'), u: $('#tUnder') })[k].click(); }
+    else if (ctrl && (k === ']' || k === '[')) { e.preventDefault(); position(k === ']' ? (e.shiftKey ? 'front' : 'forward') : (e.shiftKey ? 'back' : 'backward')); }
     else if (ctrl && (k === '=' || k === '+')) { e.preventDefault(); setZoom(zoom * 1.2); }
     else if (ctrl && k === '-') { e.preventDefault(); setZoom(zoom / 1.2); }
     else if (ctrl && k === '0') { e.preventDefault(); fit(); }
     else if (k === 'delete' || k === 'backspace') { e.preventDefault(); removeSelected(); }
-    else if (k === 'escape') { canvas.discardActiveObject(); canvas.requestRenderAll(); }
+    else if (k === 'escape') { canvas.discardActiveObject(); canvas.requestRenderAll(); closePopover(); closeSidepops(); }
+    else if (!ctrl && !e.altKey && k === 't') { e.preventDefault(); addText('box'); }
+    else if (!ctrl && !e.altKey && k === 'r') addShape(D.shapes[0]);
+    else if (!ctrl && !e.altKey && k === 'c') addShape(D.shapes[2]);
+    else if (!ctrl && !e.altKey && k === 'l') addShape(D.lines[0]);
     else if (k.startsWith('arrow')) {
-      const a = canvas.getActiveObject(); if (!a || a.locked) return;
-      e.preventDefault(); const st = (e.shiftKey ? 10 : 1);
+      if (!a || a.locked) return;
+      e.preventDefault(); const st = e.shiftKey ? 10 : 1;
       if (k === 'arrowleft') a.left -= st; if (k === 'arrowright') a.left += st;
       if (k === 'arrowup') a.top -= st; if (k === 'arrowdown') a.top += st;
-      a.setCoords(); canvas.requestRenderAll(); commit();
+      a.setCoords(); canvas.requestRenderAll(); commit(); updateFloatbar();
     }
   });
   document.addEventListener('copy', e => {
     if ($('#editor').classList.contains('hidden') || typing(e) || !canvas.getActiveObject()) return;
-    e.preventDefault(); e.clipboardData.setData('text/plain', CLIP_MARK);
-    cloneActive(c => { clipboard = c; });
+    e.preventDefault(); e.clipboardData.setData('text/plain', CLIP_MARK); cloneActive(c => { clipboard = c; });
   });
   document.addEventListener('cut', e => {
     if ($('#editor').classList.contains('hidden') || typing(e) || !canvas.getActiveObject()) return;
-    e.preventDefault(); e.clipboardData.setData('text/plain', CLIP_MARK);
-    cloneActive(c => { clipboard = c; removeSelected(); });
+    e.preventDefault(); e.clipboardData.setData('text/plain', CLIP_MARK); cloneActive(c => { clipboard = c; removeSelected(); });
   });
-  document.addEventListener('paste', async e => {
+  document.addEventListener('paste', e => {
     if ($('#editor').classList.contains('hidden') || typing(e)) return;
     const cd = e.clipboardData; if (!cd) return;
     const files = [...cd.files].filter(f => f.type.startsWith('image/'));
@@ -876,21 +1667,24 @@
     if (txt === CLIP_MARK && clipboard) { e.preventDefault(); pasteClone(clipboard); return; }
     if (txt && txt.trim()) {
       e.preventDefault();
-      const t = new fabric.Textbox(txt.trim(), { width: W() * 0.6, fontSize: 40 * S(), fontFamily: 'Segoe UI', fill: '#1c1d24' });
-      place(t);
+      if (/^\s*<svg[\s>]/i.test(txt)) { addSVGFile(txt); return; }
+      place(new fabric.Textbox(txt.trim(), { width: W() * 0.6, fontSize: 40 * S(), fontFamily: DEFAULT_FONT, fill: '#0e1318' }));
     }
   });
 
-  // arrastar ficheiros
+  // arrastar ficheiros e elementos
   const ws = $('#workspace');
   ws.addEventListener('dragover', e => { e.preventDefault(); ws.classList.add('drag'); });
-  ws.addEventListener('dragleave', () => ws.classList.remove('drag'));
+  ws.addEventListener('dragleave', e => { if (e.target === ws) ws.classList.remove('drag'); });
   ws.addEventListener('drop', e => {
     e.preventDefault(); ws.classList.remove('drag');
-    const files = [...e.dataTransfer.files]; if (!files.length) return;
     const p = canvas.getPointer(e);
     const inside = p.x >= 0 && p.y >= 0 && p.x <= W() && p.y <= H();
-    importFiles(files, inside ? p : null);
+    const shape = e.dataTransfer.getData('text/jr-shape');
+    if (shape) { const s = JSON.parse(shape); const def = (s.list === 'lines' ? D.lines : D.shapes).find(x => x.name === s.name); if (def) addShape(def, inside ? p : null); return; }
+    const files = [...e.dataTransfer.files]; if (!files.length) return;
+    const target = inside ? canvas.findTarget(e, false) : null;
+    importFiles(files, inside ? p : null, target && target.frameShape ? target : null);
   });
   document.addEventListener('dragover', e => e.preventDefault());
   document.addEventListener('drop', e => e.preventDefault());
@@ -899,26 +1693,26 @@
   function openEditor(fromFile) {
     $('#home').classList.add('hidden'); $('#editor').classList.remove('hidden');
     $('#docName').value = doc.name;
-    $('#docSize').textContent = `${W()} × ${H()} px`;
-    undoStack = []; redoStack = []; state = null;
+    undoStack = []; redoStack = []; state = null; tplKey = '';
     loadJSON(doc.pages[cur].json, () => {
       savePage();
-      fit(); renderPages(); renderUploads(); updateUndoButtons(); updateCtx(); refreshLayers();
+      fit(); renderUploads(); updateUndoButtons(); updateCtx(); refreshLayers(); updateBgDot();
       renderTemplateThumbs();
-      if (fromFile) buildThumbsAll(); else scheduleThumb();
       $('#saveState').textContent = fromFile ? 'Aberto' : '';
-      scheduleAutosave();
+      scheduleThumb(); scheduleAutosave();
     });
   }
   async function showHome() {
-    if (doc) { flushCommitNow(); savePage(); }
+    if (doc) { if (cropCtx) finishCrop(true); flushCommitNow(); savePage(); scheduleAutosave(); }
+    hideFloatbar(); closeSidepops(); closePopover();
     $('#editor').classList.add('hidden'); $('#home').classList.remove('hidden');
+    await new Promise(r => setTimeout(r, doc ? 1600 : 0));
     const raw = await readAutosave();
     const box = $('#continueBox');
     if (raw) {
       try {
         const d = JSON.parse(raw);
-        $('#continueName').textContent = `${d.name} · ${d.width}×${d.height} · ${d.pages.length} pág.`;
+        $('#continueName').textContent = `${d.name} · ${d.width}×${d.height} px · ${d.pages.length} pág.`;
         $('#continueThumb').src = d.thumb || '';
         $('#btnContinue').onclick = () => openFromText(raw, d.filePath || null);
         box.classList.remove('hidden');
@@ -928,12 +1722,16 @@
   function setupHome() {
     const g = $('#presetGrid');
     D.presets.forEach(p => {
-      const k = 70 / Math.max(p.w, p.h);
-      const b = document.createElement('button'); b.className = 'preset';
-      b.innerHTML = `<div class="shape"><div style="width:${p.w * k}px;height:${p.h * k}px"></div></div><b>${p.name}</b><span>${p.w} × ${p.h} px</span>`;
+      const k = 90 / Math.max(p.w, p.h);
+      const b = el('button', 'preset', `<div class="shape"><div style="width:${p.w * k}px;height:${p.h * k}px"></div></div><b>${p.name}</b><span>${p.w} × ${p.h} px</span>`);
+      b.dataset.q = norm(p.name + ' ' + p.cat);
       b.onclick = () => newDoc(p.w, p.h, p.name);
       g.appendChild(b);
     });
+    [...new Set(D.presets.map(p => p.cat))].forEach(c => {
+      const b = el('button', '', c); b.onclick = () => { $('#homeSearch').value = c; filterHome(c); }; $('#heroChips').appendChild(b);
+    });
+    $('#homeSearch').oninput = e => filterHome(e.target.value);
     $('#btnCustom').onclick = () => {
       const w = +$('#customW').value, h = +$('#customH').value;
       if (!(w >= 50 && h >= 50 && w <= 8000 && h <= 8000)) { toast('Tamanho entre 50 e 8000 px'); return; }
@@ -941,13 +1739,23 @@
     };
     $('#btnOpenHome').onclick = openDesign;
   }
+  const filterHome = q => { q = norm(q); $$('#presetGrid .preset').forEach(b => b.classList.toggle('hidden', !!q && !b.dataset.q.includes(q))); };
 
   $('#btnHome').onclick = showHome;
-  $('#btnOpen').onclick = openDesign;
-  $('#btnSave').onclick = () => saveDesign(false);
   $('#btnUndo').onclick = undo;
   $('#btnRedo').onclick = redo;
+  $('#btnPresent').onclick = () => present(0);
+  $('#btnFullscreen').onclick = () => present(cur);
   $('#docName').onchange = e => { doc.name = e.target.value.trim() || 'Design sem título'; scheduleAutosave(); };
+  $('#btnFile').onclick = e => {
+    e.stopPropagation(); const m = $('#fileMenu'); const open = m.classList.contains('hidden'); $$('.menu').forEach(x => x.classList.add('hidden'));
+    if (!open) return; m.classList.remove('hidden'); const r = $('#btnFile').getBoundingClientRect(); m.style.top = (r.bottom + 6) + 'px'; m.style.left = r.left + 'px';
+  };
+  $('#fileMenu').onclick = e => {
+    const b = e.target.closest('button'); if (!b) return; $('#fileMenu').classList.add('hidden');
+    ({ new: showHome, open: openDesign, save: () => saveDesign(false), saveas: () => saveDesign(true), resize: openResize, present: () => present(0),
+      shortcuts: () => $('#shortcutsModal').classList.remove('hidden') })[b.dataset.act]();
+  };
 
   setupHome(); setupPanels(); setupCtx();
   if (native) native.onOpenPath(async p => { const r = await native.readPath(p); openFromText(r.data, r.path); });
@@ -956,5 +1764,6 @@
     if (pending) openFromText(pending.data, pending.path); else showHome();
   })();
 
-  window.__jr = { canvas, get doc() { return doc; }, exportAs, applyTemplate, addShape, addText, D, undo, redo, serialize, openFromText };
+  window.__jr = { canvas, get doc() { return doc; }, get cur() { return cur; }, exportAs, applyTemplate, addShape, addText, addIcon, addFrame, D,
+    undo, redo, serialize, openFromText, startCrop, finishCrop, setZoom, gotoPage, pageAction, openEffects, openImageEdit, openPosition, applyEffect, ensureIcons, searchElements };
 })();

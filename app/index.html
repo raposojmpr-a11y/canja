@@ -2,219 +2,288 @@
 <html lang="pt-PT">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; font-src 'self' data:">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob: https:; style-src 'self' 'unsafe-inline'; script-src 'self'; font-src 'self' data:; connect-src 'self' https://api.openverse.org https: data: blob:">
 <title>JR Studio</title>
+<link rel="stylesheet" href="assets/fonts.css">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 
-<!-- ============ INÍCIO ============ -->
+<!-- ======================= INÍCIO ======================= -->
 <section id="home" class="screen">
   <header class="home-head">
-    <div class="brand"><span class="logo">JR</span> Studio</div>
-    <div class="home-actions">
-      <button class="btn ghost" id="btnOpenHome">Abrir ficheiro…</button>
-    </div>
+    <div class="brand"><span class="logo">JR</span><span>Studio</span></div>
+    <div class="home-search"><i data-ic="search"></i><input id="homeSearch" placeholder="Que tipo de design queres criar?"></div>
+    <button class="btn ghost-dark" id="btnOpenHome"><i data-ic="folder-open"></i>Abrir ficheiro</button>
   </header>
   <div class="home-body">
-    <h1>O que vais criar hoje?</h1>
+    <div class="hero">
+      <h1>O que vais criar hoje?</h1>
+      <div class="hero-chips" id="heroChips"></div>
+    </div>
     <div id="continueBox" class="continue hidden">
       <img id="continueThumb" alt="">
       <div>
         <div class="muted small">Último design</div>
         <div id="continueName" class="strong"></div>
-        <button class="btn primary" id="btnContinue">Continuar</button>
+        <button class="btn primary" id="btnContinue">Continuar a editar</button>
       </div>
     </div>
     <h2>Criar um design</h2>
     <div id="presetGrid" class="preset-grid"></div>
     <div class="custom-size">
-      <span>Tamanho personalizado</span>
+      <span class="strong">Tamanho personalizado</span>
       <input type="number" id="customW" value="1200" min="50" max="8000"> ×
       <input type="number" id="customH" value="800" min="50" max="8000"> px
-      <button class="btn primary" id="btnCustom">Criar</button>
+      <button class="btn primary" id="btnCustom">Criar novo design</button>
     </div>
   </div>
 </section>
 
-<!-- ============ EDITOR ============ -->
+<!-- ======================= EDITOR ======================= -->
 <section id="editor" class="screen hidden">
   <header class="topbar">
-    <button class="icon-btn" id="btnHome" title="Início">⌂</button>
-    <div class="brand small-brand"><span class="logo">JR</span></div>
-    <input id="docName" class="doc-name" value="Design sem título" spellcheck="false">
-    <span id="docSize" class="muted small"></span>
-    <div class="sep"></div>
-    <button class="icon-btn" id="btnUndo" title="Desfazer (Ctrl+Z)">↶</button>
-    <button class="icon-btn" id="btnRedo" title="Refazer (Ctrl+Y)">↷</button>
+    <button class="tb-btn" id="btnHome"><i data-ic="chevron-left"></i>Início</button>
+    <div class="dropdown"><button class="tb-btn" id="btnFile">Ficheiro</button>
+      <div class="menu hidden" id="fileMenu">
+        <button data-act="new"><i data-ic="file"></i>Criar novo design</button>
+        <button data-act="open"><i data-ic="folder-open"></i>Abrir… <kbd>Ctrl+O</kbd></button>
+        <button data-act="save"><i data-ic="device-floppy"></i>Guardar <kbd>Ctrl+S</kbd></button>
+        <button data-act="saveas"><i data-ic="device-floppy"></i>Guardar como… <kbd>Ctrl+Shift+S</kbd></button>
+        <hr>
+        <button data-act="resize"><i data-ic="resize"></i>Redimensionar</button>
+        <button data-act="present"><i data-ic="presentation"></i>Apresentar</button>
+        <button data-act="shortcuts"><i data-ic="info-circle"></i>Atalhos de teclado</button>
+      </div>
+    </div>
+    <button class="tb-btn" id="btnResize"><i data-ic="resize"></i>Redimensionar</button>
+    <span class="tb-sep"></span>
+    <button class="tb-icon" id="btnUndo" title="Desfazer (Ctrl+Z)"><i data-ic="arrow-back-up"></i></button>
+    <button class="tb-icon" id="btnRedo" title="Refazer (Ctrl+Y)"><i data-ic="arrow-forward-up"></i></button>
+    <span id="saveState" class="save-state"></span>
     <div class="spacer"></div>
-    <span id="saveState" class="muted small"></span>
-    <button class="btn ghost" id="btnResize">Redimensionar</button>
-    <button class="btn ghost" id="btnOpen">Abrir</button>
-    <button class="btn ghost" id="btnSave">Guardar</button>
+    <input id="docName" class="doc-name" value="Design sem título" spellcheck="false" title="Nome do design">
+    <button class="tb-btn" id="btnPresent"><i data-ic="player-play"></i>Apresentar</button>
     <div class="dropdown">
-      <button class="btn primary" id="btnExport">Exportar ▾</button>
-      <div class="menu hidden" id="exportMenu">
-        <button data-exp="png">PNG (página atual)</button>
-        <button data-exp="png-all">PNG (todas as páginas)</button>
-        <button data-exp="jpg">JPG (página atual)</button>
-        <button data-exp="pdf">PDF (todas as páginas)</button>
-        <button data-exp="svg">SVG (página atual)</button>
-        <label class="menu-row">Escala
-          <select id="exportScale"><option value="1">1×</option><option value="2">2×</option><option value="3">3×</option></select>
+      <button class="tb-cta" id="btnExport"><i data-ic="download"></i>Transferir</button>
+      <div class="menu export-menu hidden" id="exportMenu">
+        <div class="menu-title">Transferir</div>
+        <label class="field">Tipo de ficheiro
+          <select id="exportType">
+            <option value="png">PNG — imagem de alta qualidade</option>
+            <option value="jpg">JPG — imagem leve</option>
+            <option value="pdf">PDF — documento (todas as páginas)</option>
+            <option value="svg">SVG — vetorial</option>
+          </select>
         </label>
+        <label class="field">Tamanho <span class="range-val" id="exportScaleVal">1×</span>
+          <input type="range" id="exportScale" min="0.5" max="4" step="0.5" value="1">
+        </label>
+        <label class="field">Páginas
+          <select id="exportPages"><option value="all">Todas as páginas</option><option value="current">Página atual</option></select>
+        </label>
+        <label class="check"><input type="checkbox" id="exportTransparent"> Fundo transparente (PNG)</label>
+        <button class="btn primary wide" id="btnDoExport">Transferir</button>
       </div>
     </div>
   </header>
 
   <div class="main">
     <nav class="rail">
-      <button data-panel="templates" class="active"><i>▦</i>Modelos</button>
-      <button data-panel="elements"><i>◆</i>Elementos</button>
-      <button data-panel="text"><i>T</i>Texto</button>
-      <button data-panel="uploads"><i>⇪</i>Imagens</button>
-      <button data-panel="background"><i>◐</i>Fundo</button>
-      <button data-panel="layers"><i>☰</i>Camadas</button>
+      <button data-panel="templates" class="active"><i data-ic="layout-grid"></i><span>Design</span></button>
+      <button data-panel="elements"><i data-ic="category"></i><span>Elementos</span></button>
+      <button data-panel="text"><i data-ic="typography"></i><span>Texto</span></button>
+      <button data-panel="uploads"><i data-ic="cloud-upload"></i><span>Carregar</span></button>
+      <button data-panel="photos"><i data-ic="photo"></i><span>Fotos</span></button>
+      <button data-panel="draw"><i data-ic="brush"></i><span>Desenhar</span></button>
+      <button data-panel="background"><i data-ic="background"></i><span>Fundo</span></button>
+      <button data-panel="layers"><i data-ic="stack-2"></i><span>Camadas</span></button>
     </nav>
 
-    <aside class="panel">
+    <aside class="panel" id="panel">
+      <button class="panel-collapse" id="panelCollapse" title="Ocultar painel"><i data-ic="chevron-left"></i></button>
+
       <div class="panel-page" data-page="templates">
+        <div class="search"><i data-ic="search"></i><input id="tplSearch" placeholder="Pesquisar modelos"></div>
         <h3>Modelos</h3>
-        <p class="muted small">Aplicam-se à página atual e adaptam-se ao tamanho do design.</p>
         <div id="templateGrid" class="tpl-grid"></div>
       </div>
 
       <div class="panel-page hidden" data-page="elements">
-        <h3>Formas</h3>
-        <div class="shape-grid" id="shapeGrid"></div>
-        <h3>Linhas</h3>
-        <div class="shape-grid" id="lineGrid"></div>
-        <h3>Ícones simples</h3>
-        <div class="shape-grid" id="iconGrid"></div>
+        <div class="search"><i data-ic="search"></i><input id="elSearch" placeholder="Pesquisar elementos (ex.: casa, estrela, telefone)"></div>
+        <div id="elResults" class="hidden">
+          <h3 id="elResultsTitle">Resultados</h3>
+          <div class="icon-grid" id="elResultsGrid"></div>
+          <button class="btn wide hidden" id="elMore">Mostrar mais</button>
+        </div>
+        <div id="elBrowse">
+          <h3>Formas</h3><div class="shape-grid" id="shapeGrid"></div>
+          <h3>Linhas</h3><div class="shape-grid" id="lineGrid"></div>
+          <h3>Molduras de imagem</h3><div class="shape-grid" id="frameGrid"></div>
+          <h3>Ícones <button class="link-btn" data-icon-cat="">Ver todos</button></h3><div class="icon-grid" id="iconPreview"></div>
+          <h3>Emojis</h3><div class="emoji-grid" id="emojiGrid"></div>
+        </div>
       </div>
 
       <div class="panel-page hidden" data-page="text">
-        <h3>Texto</h3>
-        <button class="text-add h1" data-text="title">Adicionar título</button>
-        <button class="text-add h2" data-text="subtitle">Adicionar subtítulo</button>
-        <button class="text-add body" data-text="body">Adicionar corpo de texto</button>
-        <h3>Combinações</h3>
-        <div id="textCombos" class="combo-list"></div>
+        <div class="search"><i data-ic="search"></i><input id="fontSearchPanel" placeholder="Pesquisar fontes e combinações"></div>
+        <button class="btn primary wide big" data-text="box"><i data-ic="typography"></i>Adicionar uma caixa de texto</button>
+        <h3>Estilos de texto predefinidos</h3>
+        <button class="text-add h1" data-text="title">Adicionar um título</button>
+        <button class="text-add h2" data-text="subtitle">Adicionar um subtítulo</button>
+        <button class="text-add body" data-text="body">Adicionar um pouco de texto ao corpo</button>
+        <h3>Combinações de fontes</h3>
+        <div id="textCombos" class="combo-grid"></div>
       </div>
 
       <div class="panel-page hidden" data-page="uploads">
-        <h3>Imagens</h3>
-        <button class="btn primary wide" id="btnUpload">Carregar imagens…</button>
-        <input type="file" id="fileInput" accept="image/*" multiple hidden>
-        <p class="muted small">Também podes arrastar imagens para a página ou colar com Ctrl+V.</p>
+        <button class="btn primary wide big" id="btnUpload"><i data-ic="cloud-upload"></i>Carregar ficheiros</button>
+        <input type="file" id="fileInput" accept="image/*,.svg" multiple hidden>
+        <p class="muted small">Arrasta imagens para a página ou cola com Ctrl+V. Também aceita SVG.</p>
+        <h3>Os teus carregamentos</h3>
         <div id="uploadGrid" class="upload-grid"></div>
+      </div>
+
+      <div class="panel-page hidden" data-page="photos">
+        <div class="search"><i data-ic="search"></i><input id="photoSearch" placeholder="Pesquisar fotografias"></div>
+        <div class="chips" id="photoChips"></div>
+        <p class="muted small">Fotografias Creative Commons do Openverse. Verifica a licença antes de uso comercial (aparece ao passar o rato).</p>
+        <div id="photoGrid" class="photo-grid"></div>
+        <button class="btn wide hidden" id="photoMore">Mostrar mais</button>
+      </div>
+
+      <div class="panel-page hidden" data-page="draw">
+        <h3>Desenhar</h3>
+        <div class="pen-row" id="penRow">
+          <button class="pen active" data-pen="pen"><i data-ic="pencil"></i>Caneta</button>
+          <button class="pen" data-pen="marker"><i data-ic="highlight"></i>Marcador</button>
+          <button class="pen" data-pen="off"><i data-ic="arrows-move"></i>Selecionar</button>
+        </div>
+        <h3>Cor</h3>
+        <div class="swatches" id="penColors"></div>
+        <label class="field">Espessura <span class="range-val" id="penWidthVal">8</span><input type="range" id="penWidth" min="1" max="80" value="8"></label>
+        <label class="field">Transparência <span class="range-val" id="penOpVal">100%</span><input type="range" id="penOp" min="10" max="100" value="100"></label>
+        <p class="muted small">Desenha diretamente na página. Muda para «Selecionar» ou para outro separador para terminar.</p>
       </div>
 
       <div class="panel-page hidden" data-page="background">
         <h3>Cor de fundo</h3>
         <div class="swatches" id="bgSwatches"></div>
-        <label class="row">Personalizada <input type="color" id="bgColor" value="#ffffff"></label>
         <h3>Gradientes</h3>
         <div class="swatches grad" id="bgGradients"></div>
         <h3>Imagem de fundo</h3>
-        <p class="muted small">Seleciona uma imagem na página e usa «Definir como fundo» na barra de cima.</p>
+        <p class="muted small">Seleciona uma imagem na página e escolhe «Definir como fundo» na barra de ferramentas ou no menu do botão direito.</p>
+        <button class="btn wide" id="btnRemoveBgImg">Remover imagem de fundo</button>
       </div>
 
       <div class="panel-page hidden" data-page="layers">
         <h3>Camadas</h3>
-        <p class="muted small">De cima para baixo. Clica para selecionar.</p>
+        <p class="muted small">De cima para baixo. Arrasta para reordenar.</p>
         <ul id="layerList" class="layer-list"></ul>
       </div>
     </aside>
 
     <div class="stage">
       <div class="ctxbar" id="ctxbar">
-        <span class="muted small" id="ctxHint">Seleciona um elemento para o editar</span>
+        <div class="ctx-empty" id="ctxEmpty">
+          <button class="pill" id="ctxBgColor" title="Cor de fundo"><span class="color-dot" id="ctxBgDot"></span></button>
+          <span class="muted small">Seleciona um elemento para o editar</span>
+        </div>
 
         <div class="ctx-group hidden" data-ctx="text">
-          <select id="fontFamily"></select>
-          <input type="number" id="fontSize" min="4" max="800" title="Tamanho">
-          <input type="color" id="textColor" title="Cor do texto">
-          <button class="tbtn" id="tBold" title="Negrito"><b>B</b></button>
-          <button class="tbtn" id="tItalic" title="Itálico"><i>I</i></button>
-          <button class="tbtn" id="tUnder" title="Sublinhado"><u>U</u></button>
-          <button class="tbtn" id="tUpper" title="Maiúsculas">Aa</button>
-          <select id="tAlign" title="Alinhamento">
-            <option value="left">Esquerda</option><option value="center">Centro</option>
-            <option value="right">Direita</option><option value="justify">Justificado</option>
-          </select>
-          <label class="mini" title="Espaçamento entre letras">↔<input type="range" id="tSpacing" min="-200" max="1000" step="10"></label>
-          <label class="mini" title="Altura de linha">↕<input type="range" id="tLine" min="0.6" max="3" step="0.05"></label>
+          <button class="pill font-pill" id="fontBtn"><span id="fontName">Montserrat</span><i data-ic="chevron-down"></i></button>
+          <div class="size-box">
+            <button class="sq" id="fsMinus"><i data-ic="minus"></i></button>
+            <input id="fontSize" type="number" min="4" max="1000">
+            <button class="sq" id="fsPlus"><i data-ic="plus"></i></button>
+          </div>
+          <button class="sq color-a" id="textColorBtn" title="Cor do texto"><b>A</b><span class="bar" id="textColorBar"></span></button>
+          <button class="sq" id="tBold" title="Negrito (Ctrl+B)"><i data-ic="bold"></i></button>
+          <button class="sq" id="tItalic" title="Itálico (Ctrl+I)"><i data-ic="italic"></i></button>
+          <button class="sq" id="tUnder" title="Sublinhado (Ctrl+U)"><i data-ic="underline"></i></button>
+          <button class="sq" id="tStrike" title="Rasurado"><i data-ic="strikethrough"></i></button>
+          <button class="sq" id="tCase" title="Maiúsculas/minúsculas"><i data-ic="letter-case"></i></button>
+          <button class="sq" id="tAlign" title="Alinhamento"><i data-ic="align-center"></i></button>
+          <button class="sq" id="tSpacingBtn" title="Espaçamento"><i data-ic="line-height"></i></button>
+          <button class="pill" id="tEffectsBtn"><i data-ic="sparkles"></i>Efeitos</button>
         </div>
 
         <div class="ctx-group hidden" data-ctx="shape">
-          <label class="mini">Preenchimento <input type="color" id="shapeFill"></label>
-          <label class="mini">Contorno <input type="color" id="shapeStroke"></label>
-          <input type="number" id="strokeWidth" min="0" max="200" title="Espessura do contorno">
-          <label class="mini hidden" id="radiusWrap" title="Cantos arredondados">◜<input type="range" id="shapeRadius" min="0" max="300"></label>
+          <button class="sq" id="shapeFillBtn" title="Cor"><span class="color-dot" id="shapeFillDot"></span></button>
+          <button class="sq" id="shapeBorderBtn" title="Estilo do contorno"><i data-ic="border-style-2"></i></button>
+          <button class="sq hidden" id="shapeRadiusBtn" title="Arredondar cantos"><i data-ic="border-radius"></i></button>
         </div>
 
         <div class="ctx-group hidden" data-ctx="image">
-          <button class="tbtn" id="imgBg">Definir como fundo</button>
-          <button class="tbtn" id="imgGray">P&amp;B</button>
-          <label class="mini" title="Brilho">☀<input type="range" id="imgBright" min="-0.6" max="0.6" step="0.05"></label>
+          <button class="pill" id="imgEditBtn"><i data-ic="adjustments-horizontal"></i>Editar imagem</button>
+          <button class="pill" id="imgCropBtn"><i data-ic="crop"></i>Recortar</button>
+          <button class="pill" id="imgShapeBtn"><i data-ic="square-rounded"></i>Forma</button>
+          <button class="pill" id="imgBgBtn"><i data-ic="background"></i>Definir como fundo</button>
         </div>
 
-        <div class="ctx-group hidden" data-ctx="common">
-          <label class="mini" title="Transparência">◌<input type="range" id="opacity" min="0.05" max="1" step="0.05"></label>
-          <div class="dropdown">
-            <button class="tbtn" id="btnPos">Posição ▾</button>
-            <div class="menu hidden" id="posMenu">
-              <button data-pos="front">Trazer para a frente</button>
-              <button data-pos="forward">Avançar</button>
-              <button data-pos="backward">Recuar</button>
-              <button data-pos="back">Enviar para trás</button>
-              <hr>
-              <button data-pos="left">Alinhar à esquerda</button>
-              <button data-pos="hcenter">Centrar na horizontal</button>
-              <button data-pos="right">Alinhar à direita</button>
-              <button data-pos="top">Alinhar ao topo</button>
-              <button data-pos="vcenter">Centrar na vertical</button>
-              <button data-pos="bottom">Alinhar ao fundo</button>
-              <hr>
-              <button data-pos="flipx">Espelhar na horizontal</button>
-              <button data-pos="flipy">Espelhar na vertical</button>
-            </div>
-          </div>
-          <button class="tbtn" id="btnGroup" title="Agrupar / desagrupar">Agrupar</button>
-          <button class="tbtn" id="btnLock" title="Bloquear">🔒</button>
-          <button class="tbtn" id="btnDup" title="Duplicar (Ctrl+D)">⧉</button>
-          <button class="tbtn danger" id="btnDel" title="Eliminar (Del)">🗑</button>
+        <div class="ctx-group hidden" data-ctx="crop">
+          <span class="strong small">A recortar imagem — ajusta a moldura</span>
+          <button class="btn primary" id="cropDone"><i data-ic="check"></i>Concluído</button>
+          <button class="btn" id="cropCancel">Cancelar</button>
+        </div>
+
+        <div class="spacer"></div>
+        <div class="ctx-group right hidden" data-ctx="common">
+          <button class="pill" id="btnPos">Posição</button>
+          <button class="sq" id="btnOpacity" title="Transparência"><i data-ic="opacity"></i></button>
+          <button class="sq" id="btnFlip" title="Virar"><i data-ic="flip-horizontal"></i></button>
+          <button class="sq" id="btnLock" title="Bloquear"><i data-ic="lock-open"></i></button>
+          <button class="pill hidden" id="btnGroup">Agrupar</button>
         </div>
       </div>
 
       <div class="workspace" id="workspace">
-        <div class="canvas-holder" id="canvasHolder">
-          <canvas id="c"></canvas>
-        </div>
+        <div class="pages-col" id="pagesCol"></div>
       </div>
 
-      <footer class="pagebar">
-        <div class="pages" id="pages"></div>
-        <div class="page-actions">
-          <button class="tbtn" id="pageAdd" title="Nova página">＋ Página</button>
-          <button class="tbtn" id="pageDup" title="Duplicar página">⧉</button>
-          <button class="tbtn" id="pageLeft" title="Mover para trás">◀</button>
-          <button class="tbtn" id="pageRight" title="Mover para a frente">▶</button>
-          <button class="tbtn danger" id="pageDel" title="Eliminar página">🗑</button>
-        </div>
-        <div class="zoom">
-          <button class="tbtn" id="zoomOut">−</button>
-          <span id="zoomLabel">100%</span>
-          <button class="tbtn" id="zoomIn">＋</button>
-          <button class="tbtn" id="zoomFit">Ajustar</button>
-        </div>
+      <footer class="bottombar">
+        <button class="pill" id="btnPagesGrid"><i data-ic="grid-dots"></i>Páginas <span id="pageCounter">1 / 1</span></button>
+        <div class="spacer"></div>
+        <input type="range" id="zoomRange" min="10" max="400" value="100">
+        <button class="pill zoom-val" id="zoomLabel">100%</button>
+        <button class="sq" id="zoomFit" title="Ajustar ao ecrã (Ctrl+0)"><i data-ic="arrows-maximize"></i></button>
+        <button class="sq" id="btnFullscreen" title="Apresentar"><i data-ic="maximize"></i></button>
       </footer>
     </div>
   </div>
+
+  <!-- barra flutuante sobre a seleção -->
+  <div class="floatbar hidden" id="floatbar">
+    <button id="fbDup" title="Duplicar (Ctrl+D)"><i data-ic="copy"></i></button>
+    <button id="fbDel" title="Eliminar (Del)"><i data-ic="trash"></i></button>
+    <button id="fbLock" title="Bloquear"><i data-ic="lock-open"></i></button>
+    <button id="fbMore" title="Mais"><i data-ic="dots"></i></button>
+  </div>
 </section>
 
-<!-- Redimensionar -->
+<!-- popovers / menus partilhados -->
+<div class="popover hidden" id="popover"></div>
+<div class="menu hidden" id="ctxMenu"></div>
+
+<div class="sidepop hidden" id="colorPanel">
+  <div class="sidepop-head"><b id="colorPanelTitle">Cor</b><button class="sq" id="colorPanelClose"><i data-ic="x"></i></button></div>
+  <div class="search"><i data-ic="search"></i><input id="colorHex" placeholder="#hex, ex.: #6c3cf0"></div>
+  <h4>Cores do documento</h4>
+  <div class="swatches" id="docColors"></div>
+  <h4>Cores predefinidas</h4>
+  <div class="swatches" id="defColors"></div>
+  <h4>Gradientes</h4>
+  <div class="swatches grad" id="defGradients"></div>
+  <h4>Personalizada</h4>
+  <div class="row"><input type="color" id="colorCustom"> <button class="btn" id="eyeDropper"><i data-ic="color-picker"></i>Conta-gotas</button> <button class="btn" id="colorNone">Sem cor</button></div>
+</div>
+
+<div class="sidepop hidden" id="fontPanel">
+  <div class="sidepop-head"><b>Fonte</b><button class="sq" id="fontPanelClose"><i data-ic="x"></i></button></div>
+  <div class="search"><i data-ic="search"></i><input id="fontSearch" placeholder="Pesquisar fontes"></div>
+  <ul class="font-list" id="fontList"></ul>
+</div>
+
 <div class="modal hidden" id="resizeModal">
   <div class="modal-box">
     <h3>Redimensionar design</h3>
@@ -223,18 +292,54 @@
       <input type="number" id="resizeW" min="50" max="8000"> ×
       <input type="number" id="resizeH" min="50" max="8000"> px
     </div>
-    <label class="row"><input type="checkbox" id="resizeScale" checked> Ajustar o conteúdo ao novo tamanho</label>
+    <label class="check"><input type="checkbox" id="resizeScale" checked> Ajustar o conteúdo ao novo tamanho</label>
     <div class="modal-actions">
-      <button class="btn ghost" id="resizeCancel">Cancelar</button>
-      <button class="btn primary" id="resizeOk">Aplicar</button>
+      <button class="btn" id="resizeCancel">Cancelar</button>
+      <button class="btn primary" id="resizeOk">Redimensionar</button>
     </div>
   </div>
+</div>
+
+<div class="modal hidden" id="gridModal">
+  <div class="modal-box wide">
+    <div class="sidepop-head"><h3>Páginas</h3><button class="sq" id="gridClose"><i data-ic="x"></i></button></div>
+    <div class="grid-pages" id="gridPages"></div>
+  </div>
+</div>
+
+<div class="modal hidden" id="shortcutsModal">
+  <div class="modal-box">
+    <div class="sidepop-head"><h3>Atalhos de teclado</h3><button class="sq" data-close="shortcutsModal"><i data-ic="x"></i></button></div>
+    <table class="shortcuts">
+      <tr><td>Ctrl+Z / Ctrl+Y</td><td>Desfazer / refazer</td></tr>
+      <tr><td>Ctrl+C / Ctrl+V / Ctrl+X</td><td>Copiar / colar / cortar</td></tr>
+      <tr><td>Ctrl+D</td><td>Duplicar</td></tr>
+      <tr><td>Ctrl+G / Ctrl+Shift+G</td><td>Agrupar / desagrupar</td></tr>
+      <tr><td>Ctrl+A</td><td>Selecionar tudo</td></tr>
+      <tr><td>Del</td><td>Eliminar</td></tr>
+      <tr><td>Setas (Shift)</td><td>Mover 1 px (10 px)</td></tr>
+      <tr><td>T</td><td>Nova caixa de texto</td></tr>
+      <tr><td>R / C / L</td><td>Retângulo / círculo / linha</td></tr>
+      <tr><td>Ctrl+B / I / U</td><td>Negrito / itálico / sublinhado</td></tr>
+      <tr><td>Ctrl+] / Ctrl+[</td><td>Avançar / recuar camada</td></tr>
+      <tr><td>Ctrl+roda / Ctrl+0</td><td>Zoom / ajustar</td></tr>
+      <tr><td>Ctrl+S / Ctrl+O</td><td>Guardar / abrir</td></tr>
+      <tr><td>Ctrl+Alt+P</td><td>Apresentar</td></tr>
+    </table>
+  </div>
+</div>
+
+<div class="present hidden" id="present">
+  <img id="presentImg" alt="">
+  <div class="present-hint">← → para mudar de página · Esc para sair</div>
 </div>
 
 <div id="toast" class="toast hidden"></div>
 
 <script src="vendor/fabric.min.js"></script>
 <script src="vendor/jspdf.umd.min.js"></script>
+<script src="assets/ui-icons.js"></script>
+<script src="assets/fontlist.js"></script>
 <script src="data.js"></script>
 <script src="editor.js"></script>
 </body>

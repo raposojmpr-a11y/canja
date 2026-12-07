@@ -11,5 +11,7 @@ contextBridge.exposeInMainWorld('native', {
   autosaveWrite: data => ipcRenderer.invoke('autosave-write', data),
   autosaveRead: () => ipcRenderer.invoke('autosave-read'),
   showInFolder: p => ipcRenderer.invoke('show-in-folder', p),
+  fetchJSON: url => ipcRenderer.invoke('fetch-json', url),
+  fetchDataURL: url => ipcRenderer.invoke('fetch-data-url', url),
   onOpenPath: cb => ipcRenderer.on('open-path', (_e, p) => cb(p))
 });

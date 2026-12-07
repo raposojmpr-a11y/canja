@@ -3,13 +3,17 @@
 Editor de design tipo Canva, offline, para Windows (ARM64 e x64). Construído com Electron + Fabric.js.
 
 ## Funcionalidades
-- Tamanhos prontos (Instagram, Story, A4, A3, apresentação 16:9, cartão de visita…) e tamanho personalizado
-- Modelos que se adaptam ao tamanho do design
-- Texto, formas, linhas, ícones e imagens (carregar, arrastar ou colar com Ctrl+V)
-- Fundo com cor, gradiente ou imagem
-- Várias páginas, camadas, agrupar, bloquear, alinhar, guias de centro e margens
-- Desfazer/refazer, atalhos de teclado, gravação automática
-- Exportar PNG, JPG, SVG e PDF multipágina; guardar/abrir ficheiros `.jrstudio`
+- Interface ao estilo Canva: barra lateral (Design, Elementos, Texto, Carregar, Fotos, Desenhar, Fundo, Camadas), barra contextual, barra flutuante sobre a seleção e menu do botão direito
+- 16 tamanhos prontos + personalizado; 13 modelos que se adaptam ao tamanho
+- Páginas empilhadas com título, mover, duplicar, eliminar; grelha de páginas; modo Apresentar
+- Texto com 30 fontes Google incluídas (offline) + fontes do Windows, efeitos (sombra, elevar, contorno, oco, néon, fundo, falha, eco) e texto curvo
+- Formas, linhas, ~6 900 ícones Tabler pesquisáveis (também em português), emojis e molduras de imagem
+- Imagens: carregar/arrastar/colar, fotografias Creative Commons (Openverse), filtros, ajustes, recortar (duplo clique), forma, definir como fundo
+- Painel de cores com cores do documento, gradientes e conta-gotas
+- Guias inteligentes entre objetos, alinhar/distribuir, posição exata, transparência, bloquear, agrupar, copiar/colar estilo
+- Desenho livre (caneta e marcador)
+- Desfazer/refazer, atalhos, gravação automática
+- Exportar PNG (fundo transparente opcional), JPG, SVG e PDF multipágina, em 0,5× a 4×; ficheiros `.jrstudio`
 
 ## Instalar
 Na aba **Actions** → última execução de «Instalador Windows» → artefacto `JR-Studio-Windows`:
@@ -28,3 +32,6 @@ npm run dist:arm64   # em Windows
 
 ## Atalhos
 Ctrl+Z / Ctrl+Y desfazer/refazer · Ctrl+C / Ctrl+V / Ctrl+D copiar/colar/duplicar · Ctrl+G agrupar · Ctrl+A selecionar tudo · Del eliminar · setas mover (Shift = 10 px) · Ctrl+S guardar · Ctrl+O abrir · Ctrl+roda zoom · Ctrl+0 ajustar
+
+## Recursos
+Os ícones e as fontes são gerados a partir dos pacotes npm com `node scripts/build-assets.js`. Ver `THIRD_PARTY_NOTICES.md`.

@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, net } = require('electron');
 const path = require('path');
 const fs = require('fs');
 
@@ -106,3 +106,22 @@ ipcMain.handle('autosave-read', () => {
   try { return fs.readFileSync(autosavePath(), 'utf8'); } catch { return null; }
 });
 ipcMain.handle('show-in-folder', (_e, p) => shell.showItemInFolder(p));
+
+// Pedidos à internet feitos no processo principal (evita CORS e mantém o canvas exportável)
+const okUrl = u => /^https:\/\//i.test(u);
+ipcMain.handle('fetch-json', async (_e, url) => {
+  if (!okUrl(url)) throw new Error('URL inválido');
+  const r = await net.fetch(url, { headers: { 'User-Agent': 'JR-Studio/1.0' } });
+  if (!r.ok) throw new Error('HTTP ' + r.status);
+  return r.json();
+});
+ipcMain.handle('fetch-data-url', async (_e, url) => {
+  if (!okUrl(url)) throw new Error('URL inválido');
+  const r = await net.fetch(url, { headers: { 'User-Agent': 'JR-Studio/1.0' } });
+  if (!r.ok) throw new Error('HTTP ' + r.status);
+  const type = (r.headers.get('content-type') || 'image/jpeg').split(';')[0];
+  if (!type.startsWith('image/')) throw new Error('Não é uma imagem');
+  const buf = Buffer.from(await r.arrayBuffer());
+  if (buf.length > 40 * 1024 * 1024) throw new Error('Imagem demasiado grande');
+  return `data:${type};base64,${buf.toString('base64')}`;
+});
