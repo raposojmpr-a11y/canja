@@ -100,7 +100,24 @@ Interface proposta para o CANJA:
 6. **Verificação:** ao exportar, mostrar «Página 1: 841 × 1189 mm (A0)» e avisar se as imagens ficarem abaixo de ~100 dpi efetivos ao tamanho real.
 7. **Testes manuais:** abrir no HP Click um A0, um A1 horizontal, um ARCH D e um rolo de 914 × 2500 mm; confirmar o tamanho na pré-visualização e imprimir a 100 %.
 
-## 7. Fora de âmbito (por agora)
+## 7. Menu de exportação (pedido do João, 08/12/2026)
+
+- O tipo de ficheiro escolhe-se num **drop-down ordenado alfabeticamente**: **DXF · JPG · PDF · PNG · SVG**.
+  (O João pediu DXF, PDF, PNG e SVG. Falta confirmar se o JPG, que já existe, se mantém.)
+- Cada formato mostra apenas as opções que lhe dizem respeito:
+  - **DXF:** unidades (mm por omissão) e escala 1:1 com o tamanho da folha; camadas do CANJA → layers DXF.
+  - **JPG / PNG:** escala/DPI; PNG com fundo transparente.
+  - **PDF:** tamanho real (mm), raster/vetorial, sangria e marcas de corte.
+  - **SVG:** tamanho em mm (`width="…mm"`, `viewBox` em px).
+- **Exportação DXF (nova):**
+  - Converter os objetos Fabric para entidades DXF (retângulos/linhas/polígonos → `LWPOLYLINE`, círculos/elipses → `CIRCLE`/`ELLIPSE`, caminhos → polilinhas aproximadas ou `SPLINE`, texto → `MTEXT`).
+  - Coordenadas em mm com o eixo Y invertido (no DXF, Y cresce para cima).
+  - Imagens raster: ignorar com aviso, ou exportar só o contorno.
+  - Biblioteca candidata: `dxf-writer` (MIT), ou um gerador próprio (o formato ASCII R12/R2000 é simples).
+  - Validar abrindo o DXF no LibreCAD e no plugin DXF do SketchUp (ClaudeCAD).
+- **Entrega:** mostrar ao João capturas de ecrã do novo menu de exportação e dos ficheiros gerados (PDF no HP Click, DXF no LibreCAD) antes de fechar a tarefa.
+
+## 8. Fora de âmbito (por agora)
 
 - Exportação HP-GL/2.
 - Gestão de cor CMYK / perfis ICC.
