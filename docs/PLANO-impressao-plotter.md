@@ -103,7 +103,7 @@ Interface proposta para o CANJA:
 ## 7. Menu de exportação (pedido do João, 08/12/2026)
 
 - O tipo de ficheiro escolhe-se num **drop-down ordenado alfabeticamente**: **DXF · JPG · PDF · PNG · SVG**.
-  (O João pediu DXF, PDF, PNG e SVG. Falta confirmar se o JPG, que já existe, se mantém.)
+  (O João confirmou que o JPG, que já existe, se mantém.)
 - Cada formato mostra apenas as opções que lhe dizem respeito:
   - **DXF:** unidades (mm por omissão) e escala 1:1 com o tamanho da folha; camadas do CANJA → layers DXF.
   - **JPG / PNG:** escala/DPI; PNG com fundo transparente.
