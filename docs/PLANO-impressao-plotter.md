@@ -16,7 +16,7 @@ Verificado em `app/editor.js` e `app/data.js`:
 ## 2. Objetivo
 
 - Exportar PDF com o **tamanho físico exato**, pronto a abrir no **HP Click** (ou em qualquer driver DesignJet) e imprimir a 100 %, sem "ajustar à página".
-- Ter **presets de folha** com as normas usadas em plotters (ISO A/B, ANSI, ARCH) e larguras de rolo comuns.
+- Ter **presets de folha** com as normas de papel (ISO A/B, ANSI, ARCH) e larguras de rolo comuns.
 - Permitir **criar uma folha com as medidas que se quiser**, em mm/cm/in, como no Inkscape e no LibreCAD.
 
 ## 3. Referência: HP Click
@@ -27,7 +27,9 @@ Verificado em `app/editor.js` e `app/data.js`:
 - O que interessa ao CANJA: o HP Click **lê o tamanho de página do PDF**. Se o PDF tiver o tamanho físico certo, imprime à escala real. Um PDF multipágina com páginas de tamanhos diferentes (por exemplo A0 + A1 + A3) também é suportado, por isso cada página do CANJA deve poder ter o seu tamanho.
 - Fonte: https://www.hp.com/uk-en/printers/large-format/click.html
 
-## 4. Presets a incluir (categoria «Plotter / Grande formato»)
+## 4. Presets a incluir (categoria «Normas»)
+
+Na interface aparecem só como **«Normas»**. São normas de papel (ISO 216, ANSI, ARCH), não são exclusivas de plotter nem do HP Click.
 
 Todas as medidas em mm, largura × altura ao alto. Cada preset deve ter um botão para rodar para horizontal.
 
@@ -94,7 +96,7 @@ Interface proposta para o CANJA:
 
 No ecrã inicial, ao criar um design novo, há três formas de definir a folha, como no «Tamanho personalizado» do Canva:
 
-1. **Normas de plotter (HP Click):** presets da secção 4 (ISO A/B, ANSI, ARCH, rolos), ao alto ou na horizontal.
+1. **Normas:** presets da secção 4 (ISO A/B, ANSI, ARCH, rolos), ao alto ou na horizontal.
 2. **Personalizado em mm** (também cm/in): largura × altura físicas + DPI de trabalho.
 3. **Personalizado em píxeis:** como hoje, para ecrã e redes sociais. O tamanho físico é calculado pelo DPI (por omissão 96).
 
