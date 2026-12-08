@@ -1,0 +1,107 @@
+# Plano: exportação para plotter (HP Click) e folha com medidas livres
+
+Estado: **por implementar**. Este documento é só a referência para uma futura versão.
+Registado em 08/12/2026, a pedido do João: o Canva não permite exportar PDF para plotter com as medidas pretendidas.
+
+## 1. Problema atual (v1.1.0)
+
+Verificado em `app/editor.js` e `app/data.js`:
+
+1. **Só há píxeis.** O tamanho personalizado (`#customW` / `#customH`) aceita apenas valores de 50 a 8000 px. Não há mm, cm nem polegadas.
+2. **O PDF sai com o tamanho físico errado.** `new jsPDF({ unit: 'px', format: [W(), H()], hotfixes: ['px_scaling'] })` converte 1 px em 0,75 pt (96 dpi).
+   Por isso o preset «Documento A4» (2480 × 3508 px, pensado a 300 dpi) gera uma página de ~656 × 928 mm em vez de 210 × 297 mm.
+3. **O PDF é rasterizado.** Cada página é exportada como JPEG (`renderJSONToURL(..., 'jpeg', 0.93)`). O texto e os vetores perdem-se, e não há sangria nem marcas de corte.
+4. **O limite de 8000 px é baixo para grande formato.** A 300 dpi, 8000 px dão apenas ~677 mm (nem um A1 ao alto).
+
+## 2. Objetivo
+
+- Exportar PDF com o **tamanho físico exato**, pronto a abrir no **HP Click** (ou em qualquer driver DesignJet) e imprimir a 100 %, sem "ajustar à página".
+- Ter **presets de folha** com as normas usadas em plotters (ISO A/B, ANSI, ARCH) e larguras de rolo comuns.
+- Permitir **criar uma folha com as medidas que se quiser**, em mm/cm/in, como no Inkscape e no LibreCAD.
+
+## 3. Referência: HP Click
+
+- Software gratuito da HP para enviar trabalhos para DesignJet e PageWide XL (Windows e macOS), com pré-visualização real e deteção de erros.
+- Formatos aceites: PDF, JPEG, TIFF, DWF, HP-GL/2 e PNG, incluindo PDF com várias páginas de tamanhos diferentes.
+- Faz nesting (encaixa vários ficheiros no rolo), rotação automática e redimensionamento de página. Usa o Adobe PDF Print Engine.
+- O que interessa ao CANJA: o HP Click **lê o tamanho de página do PDF**. Se o PDF tiver o tamanho físico certo, imprime à escala real. Um PDF multipágina com páginas de tamanhos diferentes (por exemplo A0 + A1 + A3) também é suportado, por isso cada página do CANJA deve poder ter o seu tamanho.
+- Fonte: https://www.hp.com/uk-en/printers/large-format/click.html
+
+## 4. Presets a incluir (categoria «Plotter / Grande formato»)
+
+Todas as medidas em mm, largura × altura ao alto. Cada preset deve ter um botão para rodar para horizontal.
+
+### ISO 216 – Série A
+| Nome | mm |
+|---|---|
+| A0 | 841 × 1189 |
+| A1 | 594 × 841 |
+| A2 | 420 × 594 |
+| A3 | 297 × 420 |
+| A4 | 210 × 297 |
+| 2A0 (opcional) | 1189 × 1682 |
+
+### ISO 216 – Série B
+| Nome | mm |
+|---|---|
+| B0 | 1000 × 1414 |
+| B1 | 707 × 1000 |
+| B2 | 500 × 707 |
+| B3 | 353 × 500 |
+| B4 | 250 × 353 |
+
+### ANSI (engenharia, EUA)
+| Nome | in | mm |
+|---|---|---|
+| ANSI A (Letter) | 8,5 × 11 | 215,9 × 279,4 |
+| ANSI B (Ledger) | 11 × 17 | 279,4 × 431,8 |
+| ANSI C | 17 × 22 | 431,8 × 558,8 |
+| ANSI D | 22 × 34 | 558,8 × 863,6 |
+| ANSI E | 34 × 44 | 863,6 × 1117,6 |
+
+### ARCH (arquitetura, EUA)
+| Nome | in | mm |
+|---|---|---|
+| ARCH A | 9 × 12 | 228,6 × 304,8 |
+| ARCH B | 12 × 18 | 304,8 × 457,2 |
+| ARCH C | 18 × 24 | 457,2 × 609,6 |
+| ARCH D | 24 × 36 | 609,6 × 914,4 |
+| ARCH E1 | 30 × 42 | 762 × 1066,8 |
+| ARCH E | 36 × 48 | 914,4 × 1219,2 |
+
+### Larguras de rolo comuns (para «rolo com comprimento livre»)
+- 24 in (610 mm), 36 in (914 mm), 42 in (1067 mm), 44 in (1118 mm)
+- 594 mm (A1/A2), 841 mm (A0/A1), 1000 mm (B0/B1)
+
+Referências: HP Large Format, «Understanding plotter printer paper sizes» (https://largeformat.hp.com/uk/blog/understanding-plotter-printer-paper-sizes); tabelas de tamanhos dos manuais Canon imagePROGRAF, para confirmar ISO B e ANSI em mm.
+
+## 5. Folha com medidas livres (inspirado no Inkscape e no LibreCAD)
+
+- **Inkscape:** em Ficheiro → Propriedades do documento, escolhe-se um tamanho da lista (ISO, ANSI, ARCH…) ou introduz-se largura/altura com a unidade (mm, cm, in, pt, px). A escala do documento mantém-se separada. É este o modelo a seguir.
+- **LibreCAD:** em Preferências do desenho atual → Papel, escolhe-se o formato ou «Personalizado», com a orientação e as unidades. A pré-visualização de impressão mostra a folha à escala.
+
+Interface proposta para o CANJA:
+- Diálogo «Tamanho da folha» com:
+  - Lista de presets (secção 4) + «Personalizado».
+  - Largura × Altura + unidade (`mm` | `cm` | `in` | `px`).
+  - Orientação (ao alto / horizontal / trocar).
+  - **DPI de trabalho** (72 / 150 / 300; por omissão 150 para grande formato), só para a resolução do canvas e das imagens rasterizadas.
+  - Sangria opcional (por exemplo 3 mm) e marcas de corte opcionais.
+  - Opção «Rolo»: largura fixa (preset de rolo) e comprimento livre.
+- Também acessível em Design → «Redimensionar folha», para mudar o tamanho de um design que já existe.
+
+## 6. Alterações técnicas previstas
+
+1. **Modelo de documento:** guardar o tamanho físico por página em `doc.pages[i].size = { w_mm, h_mm, dpi }`. `W()`/`H()` em px passam a ser derivados: `px = mm / 25,4 × dpi`. Manter a compatibilidade com os ficheiros `.jrstudio` antigos (sem `size` → assumir 96 dpi).
+2. **Exportação PDF com tamanho real:** `new jsPDF({ unit: 'mm', format: [w_mm, h_mm] })` e `pdf.addPage([w_mm, h_mm], orient)` por página, com tamanhos que podem ser diferentes. Colocar a imagem a `0, 0, w_mm, h_mm`.
+3. **PDF vetorial (fase 2):** exportar cada página com `canvas.toSVG()` e convertê-lo para PDF com `svg2pdf.js` (MIT, funciona com o jsPDF), para o texto e as formas ficarem vetoriais. Manter o modo raster como alternativa para efeitos que o SVG não suporta (filtros, sombras complexas).
+4. **Limite de tamanho:** deixar de usar o limite fixo de 8000 px no documento. Usar uma escala de visualização no ecrã e renderizar a exportação em mosaico (tiles) quando ultrapassar o limite de canvas do Chromium (~16 384 px por lado / ~268 MP).
+5. **Sangria e marcas de corte:** aumentar o MediaBox com a sangria e desenhar as marcas fora do TrimBox. Se o jsPDF não suportar TrimBox/BleedBox diretamente, ver `pdf-lib` (MIT) para o pós-processamento.
+6. **Verificação:** ao exportar, mostrar «Página 1: 841 × 1189 mm (A0)» e avisar se as imagens ficarem abaixo de ~100 dpi efetivos ao tamanho real.
+7. **Testes manuais:** abrir no HP Click um A0, um A1 horizontal, um ARCH D e um rolo de 914 × 2500 mm; confirmar o tamanho na pré-visualização e imprimir a 100 %.
+
+## 7. Fora de âmbito (por agora)
+
+- Exportação HP-GL/2.
+- Gestão de cor CMYK / perfis ICC.
+- Nesting dentro do CANJA (o HP Click já o faz).
