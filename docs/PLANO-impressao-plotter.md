@@ -90,6 +90,16 @@ Interface proposta para o CANJA:
   - Opção «Rolo»: largura fixa (preset de rolo) e comprimento livre.
 - Também acessível em Design → «Redimensionar folha», para mudar o tamanho de um design que já existe.
 
+### 5.1 Criar design novo (objetivo confirmado pelo João, 08/12/2026)
+
+No ecrã inicial, ao criar um design novo, há três formas de definir a folha, como no «Tamanho personalizado» do Canva:
+
+1. **Normas de plotter (HP Click):** presets da secção 4 (ISO A/B, ANSI, ARCH, rolos), ao alto ou na horizontal.
+2. **Personalizado em mm** (também cm/in): largura × altura físicas + DPI de trabalho.
+3. **Personalizado em píxeis:** como hoje, para ecrã e redes sociais. O tamanho físico é calculado pelo DPI (por omissão 96).
+
+Regra de ouro: **o PDF exporta sempre no tamanho real da folha.** Uma folha de 841 × 1189 mm sai como uma página PDF de 841 × 1189 mm, pronta a imprimir a 100 % no HP Click.
+
 ## 6. Alterações técnicas previstas
 
 1. **Modelo de documento:** guardar o tamanho físico por página em `doc.pages[i].size = { w_mm, h_mm, dpi }`. `W()`/`H()` em px passam a ser derivados: `px = mm / 25,4 × dpi`. Manter a compatibilidade com os ficheiros `.jrstudio` antigos (sem `size` → assumir 96 dpi).
