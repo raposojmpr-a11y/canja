@@ -11,6 +11,7 @@ Estado (09/12/2026): **fase 1 feita e publicada** (versão 1.2.0). Histórico da
 - [x] Tamanho físico exato guardado em cada página (`size`: `width`, `height`, `dpi`, `unit`, `mm`); ficheiros antigos abrem como antes.
 - [x] PDF no tamanho real (jsPDF em mm), com páginas de tamanhos diferentes.
 - [x] SVG em mm.
+- [x] PDF vetorial (svg2pdf.js + opentype.js): texto em contornos; sombras, texto curvo e fontes do sistema como imagem de alta resolução.
 - [x] DXF R12 (AC1009) em mm, 1:1 — escolhido em vez do R2000 por abrir em mais programas; texto como TEXT (alinhamento respeitado), acentos como \U+XXXX; layers por tipo (FOLHA, FORMAS, LINHAS, TEXTO, ICONES).
 - [x] Menu de exportação DXF · JPG · PDF · PNG · SVG, com «Tamanho de saída» (folha ou qualquer norma) no PDF e no DXF.
 - [x] Réguas em mm e barra de estado com norma · mm · dpi.
@@ -18,7 +19,6 @@ Estado (09/12/2026): **fase 1 feita e publicada** (versão 1.2.0). Histórico da
 - [x] Versão web no GitHub Pages (https://raposojmpr-a11y.github.io/canja/).
 
 ### ⏳ Por fazer (fase 2)
-- [ ] PDF vetorial (svg2pdf.js), para texto e formas nítidos a qualquer escala.
 - [ ] Sangria e marcas de corte (as opções já aparecem no menu, desativadas).
 - [ ] Mosaico para folhas acima de 16 000 px (hoje baixa-se o dpi).
 - [ ] Abrir um DXF exportado no LibreCAD e no SketchUp e confirmar.

@@ -1856,7 +1856,7 @@
     const info = {
       dxf: `Em mm · folha ${outLabel()}${outFit() ? ' (design ajustado à norma)' : ', escala 1:1'}. As imagens não passam para DXF.`,
       jpg: `${W()} × ${H()} px por página (a 1×).`,
-      pdf: `${n > 1 ? n + ' páginas · ' : ''}Página: ${outLabel()}. Imprime a 100 % (sem «ajustar à página»).`,
+      pdf: `${n > 1 ? n + ' páginas · ' : ''}Página: ${outLabel()}. ${$('#exportPdfMode').value === 'vector' ? 'Vetorial: texto e formas nítidos a qualquer escala.' : 'Imagem de alta resolução.'} Imprime a 100 % (sem «ajustar à página»).`,
       png: `${W()} × ${H()} px por página (a 1×).`,
       svg: `${U.fmtMm(m.w)} × ${U.fmtMm(m.h)} mm, vetorial.`
     }[kind];
@@ -1864,6 +1864,7 @@
   }
   $('#exportType').onchange = updateExportMenu;
   $('#exportFit').onchange = updateExportMenu;
+  $('#exportPdfMode').onchange = updateExportMenu;
   // Saída numa norma diferente da folha: encaixa o design ao centro, mantendo as proporções.
   function outFit(m = docMm()) {
     const n = U.NORMS.find(x => x.name === $('#exportFit').value);
@@ -1899,20 +1900,27 @@
       if (kind === 'pdf') {
         toast('A gerar PDF…' + reduction, 20000);
         const { jsPDF } = window.jspdf;
-        let pdf = null;
+        let pdf = null, rasterized = 0, fellBack = 0;
+        const vector = $('#exportPdfMode').value === 'vector' && typeof pdfVectorReady === 'function' && pdfVectorReady();
         for (const { json, size: z } of list) {
           const mm = mmOf(z), fitTo = outFit(mm);
           const size = fitTo ? [fitTo.w, fitTo.h] : [mm.w, mm.h];
           const orient = size[0] >= size[1] ? 'landscape' : 'portrait';
           const place = fitTo ? [fitTo.ox, fitTo.oy, mm.w * fitTo.s, mm.h * fitTo.s] : [0, 0, ...size];
-          const image = await renderPageBlob(json, z.width, z.height, multOf(z), 'image/jpeg', 0.93, false);
           if (!pdf) pdf = new jsPDF({ orientation: orient, unit: 'mm', format: size, compress: true });
           else pdf.addPage(size, orient);
-          pdf.addImage(new Uint8Array(await image.arrayBuffer()), 'JPEG', ...place, undefined, 'FAST');
+          if (vector) {
+            const r = await vectorPdfPage(pdf, json, z, place);
+            rasterized += r.rasterized; if (r.fallback) fellBack++;
+          } else {
+            const image = await renderPageBlob(json, z.width, z.height, multOf(z), 'image/jpeg', 0.93, false);
+            pdf.addImage(new Uint8Array(await image.arrayBuffer()), 'JPEG', ...place, undefined, 'FAST');
+          }
         }
         const data = pdf.output('arraybuffer');
         const r = await saveOut({ name: base + '.pdf', filters: [{ name: 'PDF', extensions: ['pdf'] }], data, encoding: 'binary', mime: 'application/pdf' });
-        if (r) toast(`PDF exportado · ${outLabel()}` + reduction, 5000);
+        const how = vector ? ' · vetorial' + (rasterized ? ` (${rasterized} efeito(s) como imagem)` : '') + (fellBack ? ` · ${fellBack} página(s) como imagem` : '') : '';
+        if (r) toast(`PDF exportado · ${outLabel()}` + how + (vector ? '' : reduction), 6000);
       } else if (kind === 'dxf') {
         await exportDxf(list, base, total);
       } else {
@@ -1941,6 +1949,133 @@
         if (multiple) toast(`${list.length} páginas transferidas` + reduction, 5000);
       }
     } catch (e) { console.error(e); toast('Erro ao exportar: ' + e.message, 5000); }
+  }
+
+  // ---------- PDF vetorial ----------
+  // Cada página passa a SVG (Fabric) e depois a PDF (svg2pdf.js). O texto é convertido em contornos com as
+  // fontes incluídas (opentype.js), por isso o PDF não depende das fontes do computador onde é aberto.
+  // Sombras, texto curvo e fontes do sistema não têm equivalente seguro em SVG/PDF: esses objetos entram como
+  // imagem de alta resolução, no sítio certo.
+  const pdfVectorReady = () => !!(window.jspdf && window.jspdf.jsPDF.API.svg && window.opentype);
+  const pdfFontCache = new Map();
+  function pdfFontURL(family, weight = 400, style = 'normal') {
+    const f = (window.PDF_FONTS || {})[family]; if (!f) return null;
+    const st = /italic|oblique/i.test(style) ? 'italic' : 'normal', w = +weight || (String(weight) === 'bold' ? 700 : 400);
+    const keys = Object.keys(f).filter(k => k.endsWith(st));
+    const pool = keys.length ? keys : Object.keys(f);
+    const best = pool.sort((a, b) => Math.abs(parseInt(a) - w) - Math.abs(parseInt(b) - w))[0];
+    return best ? f[best] : null;
+  }
+  function loadPdfFont(family, weight, style) {
+    const url = pdfFontURL(family, weight, style);
+    if (!url) return Promise.resolve(null);
+    if (!pdfFontCache.has(url) && native && native.readPdfFont) pdfFontCache.set(url, native.readPdfFont(url)
+      .then(bytes => opentype.parse(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength))).catch(() => null));
+    if (!pdfFontCache.has(url)) pdfFontCache.set(url, new Promise(resolve => {
+      const xhr = new XMLHttpRequest();
+      xhr.open('GET', url); xhr.responseType = 'arraybuffer';
+      xhr.onload = () => { try { resolve(xhr.response ? opentype.parse(xhr.response) : null); } catch { resolve(null); } };
+      xhr.onerror = () => resolve(null);
+      xhr.send();
+    }));
+    return pdfFontCache.get(url);
+  }
+  const fontKey = o => `${o.fontFamily}|${o.fontWeight}|${o.fontStyle}`;
+  function textRuns(o) { // estilos diferentes dentro do mesmo texto
+    const runs = [{ fontFamily: o.fontFamily, fontWeight: o.fontWeight, fontStyle: o.fontStyle }];
+    Object.values(o.styles || {}).forEach(line => Object.values(line || {}).forEach(st => runs.push({
+      fontFamily: st.fontFamily || o.fontFamily, fontWeight: st.fontWeight || o.fontWeight, fontStyle: st.fontStyle || o.fontStyle })));
+    return runs;
+  }
+  async function vectorPdfPage(pdf, json, z, place) {
+    let rasterized = 0;
+    try {
+      const svgText = await renderPage(json, async sc => {
+        sc.getObjects().filter(o => o.isTemp).forEach(o => sc.remove(o));
+        sc.backgroundColor = '#ffffff';
+        // fontes de cada texto
+        const fonts = new Map();
+        const texts = [];
+        const collect = o => { if (isText(o)) texts.push(o); if (o.type === 'group') o.getObjects().forEach(collect); };
+        sc.getObjects().forEach(collect);
+        for (const t of texts) for (const r of textRuns(t)) {
+          const k = fontKey(r); if (!fonts.has(k)) fonts.set(k, await loadPdfFont(r.fontFamily, r.fontWeight, r.fontStyle));
+        }
+        // Só converte em contornos se a fonte tiver todos os caracteres (ex.: ✓ não existe nas fontes latinas).
+        const hasGlyphs = (font, text) => [...String(text || '')].every(ch => /\s/.test(ch) || font.charToGlyphIndex(ch) > 0);
+        const textOK = t => !t.path && textRuns(t).every(r => { const f = fonts.get(fontKey(r)); return f && hasGlyphs(f, t.text); });
+        const needsRaster = o => !!o.shadow || (o.globalCompositeOperation && o.globalCompositeOperation !== 'source-over') ||
+          (isText(o) && !textOK(o)) || (o.type === 'group' && o.getObjects().some(needsRaster));
+        const mult = Math.max(1, Math.min(300 / z.dpi, pixelScaleLimit(z.width, z.height, 60e6)));
+        const objs = sc.getObjects();
+        for (let i = 0; i < objs.length; i++) {
+          const o = objs[i];
+          if (o.isBg || !needsRaster(o)) continue;
+          const sh = o.shadow ? Math.abs(o.shadow.blur || 0) + Math.max(Math.abs(o.shadow.offsetX || 0), Math.abs(o.shadow.offsetY || 0)) : 0;
+          const br = o.getBoundingRect(true, true), pad = sh * 2 + 2;
+          const left = Math.max(0, br.left - pad), top = Math.max(0, br.top - pad);
+          const width = Math.min(z.width - left, br.width + pad * 2), height = Math.min(z.height - top, br.height + pad * 2);
+          if (width <= 0 || height <= 0) { sc.remove(o); continue; }
+          const vis = objs.map(x => x.visible);
+          objs.forEach(x => { x.visible = x === o; });
+          const bg = sc.backgroundColor; sc.backgroundColor = null;
+          const c = sc.toCanvasElement(mult, { left, top, width, height });
+          sc.backgroundColor = bg; objs.forEach((x, j) => { x.visible = vis[j]; });
+          const url = c.toDataURL('image/png'); c.width = c.height = 1;
+          const imgEl = await new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = rej; im.src = url; });
+          const img = new fabric.Image(imgEl, { left, top, scaleX: 1 / mult, scaleY: 1 / mult, originX: 'left', originY: 'top' });
+          sc.remove(o); sc.insertAt(img, i); objs[i] = img; rasterized++;
+        }
+        return sc.toSVG({ width: z.width, height: z.height, viewBox: { x: 0, y: 0, width: z.width, height: z.height } });
+      });
+      const doc2 = new DOMParser().parseFromString(svgText, 'image/svg+xml');
+      const svg = doc2.documentElement;
+      await textToPaths(svg);
+      const host = document.createElement('div');
+      host.style.cssText = 'position:fixed;left:-99999px;top:0;width:10px;height:10px;overflow:hidden';
+      const live = document.importNode(svg, true); host.appendChild(live); document.body.appendChild(host);
+      try { await pdf.svg(live, { x: place[0], y: place[1], width: place[2], height: place[3] }); }
+      finally { host.remove(); }
+      return { rasterized, fallback: false };
+    } catch (e) {
+      console.warn('PDF vetorial: página como imagem', e);
+      const image = await renderPageBlob(json, z.width, z.height, Math.min(1.5, pixelScaleLimit(z.width, z.height, 120e6)), 'image/jpeg', 0.93, false);
+      pdf.addImage(new Uint8Array(await image.arrayBuffer()), 'JPEG', ...place, undefined, 'FAST');
+      return { rasterized, fallback: true };
+    }
+  }
+  const SVGNS = 'http://www.w3.org/2000/svg';
+  const styleMap = s => Object.fromEntries((s || '').split(';').map(x => x.split(':').map(y => y && y.trim())).filter(x => x[0]));
+  async function textToPaths(svg) {
+    for (const t of [...svg.querySelectorAll('text')]) {
+      const tStyle = styleMap(t.getAttribute('style'));
+      const fam = (t.getAttribute('font-family') || tStyle['font-family'] || '').split(',')[0].replace(/['"]/g, '').trim();
+      const baseSize = parseFloat(t.getAttribute('font-size') || tStyle['font-size']) || 16;
+      const g = document.createElementNS(SVGNS, 'g');
+      for (const a of ['transform', 'opacity']) if (t.getAttribute(a)) g.setAttribute(a, t.getAttribute(a));
+      const spans = t.querySelectorAll('tspan').length ? [...t.querySelectorAll('tspan')] : [t];
+      for (const sp of spans) {
+        const text = sp.textContent; if (!text || !text.trim()) continue;
+        const sStyle = { ...tStyle, ...styleMap(sp.getAttribute('style')) };
+        const size = parseFloat(sp.getAttribute('font-size') || sStyle['font-size']) || baseSize;
+        const weight = sp.getAttribute('font-weight') || sStyle['font-weight'] || t.getAttribute('font-weight') || 400;
+        const fstyle = sp.getAttribute('font-style') || sStyle['font-style'] || t.getAttribute('font-style') || 'normal';
+        const family = ((sp.getAttribute('font-family') || sStyle['font-family'] || fam).split(',')[0]).replace(/['"]/g, '').trim();
+        const font = await loadPdfFont(family, weight, fstyle);
+        if (!font) continue;
+        const x = parseFloat(sp.getAttribute('x') || t.getAttribute('x') || 0), y = parseFloat(sp.getAttribute('y') || t.getAttribute('y') || 0);
+        const ls = parseFloat(sp.getAttribute('letter-spacing') || sStyle['letter-spacing'] || t.getAttribute('letter-spacing')) || 0;
+        const d = font.getPath(text, x, y, size, { kerning: true, letterSpacing: ls / size }).toPathData(3);
+        if (!d) continue;
+        const p = document.createElementNS(SVGNS, 'path');
+        p.setAttribute('d', d);
+        const keep = ['fill', 'fill-opacity', 'stroke', 'stroke-width', 'stroke-opacity', 'stroke-linejoin', 'stroke-linecap', 'opacity', 'fill-rule', 'paint-order'];
+        p.setAttribute('style', keep.filter(k => sStyle[k]).map(k => `${k}:${sStyle[k]}`).join(';'));
+        for (const a of ['fill', 'stroke', 'stroke-width']) if (sp.getAttribute(a) || t.getAttribute(a)) p.setAttribute(a, sp.getAttribute(a) || t.getAttribute(a));
+        g.appendChild(p);
+      }
+      t.replaceWith(g);
+    }
   }
 
   // ---------- DXF ----------

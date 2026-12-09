@@ -88,7 +88,7 @@
         </label>
         <label class="check" data-for="png"><input type="checkbox" id="exportTransparent"> Fundo transparente</label>
         <label class="field" data-for="pdf">Modo
-          <select id="exportPdfMode"><option value="raster">Imagem de alta resolução</option><option value="vector" disabled>Vetorial (em breve)</option></select>
+          <select id="exportPdfMode"><option value="vector" selected>Vetorial (texto e formas nítidos)</option><option value="raster">Imagem de alta resolução</option></select>
         </label>
         <label class="check" data-for="pdf"><input type="checkbox" id="exportBleed" disabled> Sangria e marcas de corte (em breve)</label>
         <div class="export-info" id="exportInfo"></div>
@@ -350,6 +350,9 @@
 
 <script src="vendor/fabric.min.js"></script>
 <script src="vendor/jspdf.umd.min.js"></script>
+<script src="vendor/svg2pdf.umd.min.js"></script>
+<script src="vendor/opentype.min.js"></script>
+<script src="assets/pdf-fonts.js"></script>
 <script src="assets/ui-icons.js"></script>
 <script src="assets/fontlist.js"></script>
 <script src="units.js"></script>

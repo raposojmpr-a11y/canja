@@ -17,6 +17,9 @@ const FONTS = {
 const WANT = [[300, 'normal'], [400, 'normal'], [700, 'normal'], [900, 'normal'], [400, 'italic'], [700, 'italic']];
 let css = '/* Fontes com licença SIL Open Font License, empacotadas via @fontsource */\n';
 const list = [];
+// Para o PDF vetorial: as mesmas fontes em .woff (o opentype.js não lê .woff2), carregadas só ao exportar.
+const pdfFonts = {};
+fs.mkdirSync(path.join(out, 'fonts', 'pdf'), { recursive: true });
 for (const [pkg, family] of Object.entries(FONTS)) {
   const dir = path.join(root, 'node_modules', '@fontsource', pkg, 'files');
   const weights = new Set();
@@ -26,12 +29,22 @@ for (const [pkg, family] of Object.entries(FONTS)) {
     fs.copyFileSync(path.join(dir, f), path.join(out, 'fonts', f));
     css += `@font-face{font-family:"${family}";font-style:${st};font-weight:${w};font-display:block;src:url("fonts/${f}") format("woff2")}\n`;
     if (st === 'normal') weights.add(w);
+    const woff = f.replace(/\.woff2$/, '.woff');
+    if (fs.existsSync(path.join(dir, woff))) {
+      fs.copyFileSync(path.join(dir, woff), path.join(out, 'fonts', 'pdf', woff));
+      (pdfFonts[family] ||= {})[`${w}${st}`] = `assets/fonts/pdf/${woff}`;
+    }
   }
   list.push({ family, weights: [...weights] });
   const lic = path.join(root, 'node_modules', '@fontsource', pkg, 'LICENSE');
   if (fs.existsSync(lic)) fs.copyFileSync(lic, path.join(out, 'fonts', `${pkg}-LICENSE.txt`));
 }
 fs.writeFileSync(path.join(out, 'fonts.css'), css);
+fs.writeFileSync(path.join(out, 'pdf-fonts.js'), 'window.PDF_FONTS=' + JSON.stringify(pdfFonts) + ';\n');
+// Bibliotecas do PDF vetorial (MIT)
+for (const [src, dst] of [['svg2pdf.js/dist/svg2pdf.umd.min.js', 'svg2pdf.umd.min.js'], ['opentype.js/dist/opentype.min.js', 'opentype.min.js']]) {
+  fs.copyFileSync(path.join(root, 'node_modules', src), path.join(root, 'app', 'vendor', dst));
+}
 
 // Ícones
 const tdir = path.join(root, 'node_modules', '@tabler', 'icons');

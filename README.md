@@ -20,7 +20,7 @@ O nome soa a «Canva», a ferramenta que inspirou a aplicação, e é também a 
 - Guias inteligentes entre objetos, alinhar/distribuir, posição exata, transparência, bloquear, agrupar, copiar/colar estilo
 - Desenho livre (caneta e marcador)
 - Desfazer/refazer, atalhos, gravação automática
-- Exportar **DXF** (CAD, mm, 1:1), JPG, **PDF no tamanho real** (imprime a 100 % no HP Click ou noutro plotter), PNG (fundo transparente opcional) e **SVG em mm**; ficheiros `.canja` (os antigos `.jrstudio` continuam a abrir)
+- Exportar **DXF** (CAD, mm, 1:1), JPG, **PDF vetorial no tamanho real** (imprime a 100 % no HP Click ou noutro plotter), PNG (fundo transparente opcional) e **SVG em mm**; ficheiros `.canja` (os antigos `.jrstudio` continuam a abrir)
 
 ## Usar no browser
 

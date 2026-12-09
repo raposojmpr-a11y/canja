@@ -177,6 +177,14 @@ ipcMain.handle('autosave-write', (_e, data) => {
     if (fs.existsSync(temporary)) fs.rmSync(temporary, { force: true });
   }
 });
+// Fontes .woff do PDF vetorial (só ficheiros da pasta app/assets/fonts/pdf)
+ipcMain.handle('read-pdf-font', (_e, rel) => {
+  const dir = path.join(__dirname, 'app', 'assets', 'fonts', 'pdf');
+  const name = typeof rel === 'string' ? path.basename(rel) : '';
+  if (!/^[a-z0-9-]+\.woff$/i.test(name)) throw new Error('Fonte inválida');
+  return Uint8Array.from(fs.readFileSync(path.join(dir, name)));
+});
+
 ipcMain.handle('autosave-read', () => {
   try { return fs.readFileSync(autosavePath(), 'utf8'); } catch { return null; }
 });

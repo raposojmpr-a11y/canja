@@ -5,6 +5,7 @@ Alterações do CANJA (antes JR Studio). Datas no formato AAAA-MM-DD.
 ## [1.2.0] — 2026-12-09
 
 ### Novo
+- **PDF vetorial** (por omissão): texto convertido em contornos com as fontes incluídas, formas, gradientes e imagens nítidos a qualquer escala, ficheiros mais leves. Sombras, texto curvo, fontes do sistema e caracteres que as fontes não têm entram como imagem de alta resolução no sítio certo. A opção «Imagem de alta resolução» continua disponível.
 - **Folha em mm ou px.** Ao criar um design, o painel «Tamanho personalizado» aceita milímetros ou píxeis, com resolução de 72, 150 ou 300 dpi. Nas folhas muito grandes a resolução é ajustada sozinha (lado máximo de 16 000 px).
 - **Normas de papel pela tabela oficial da HP** («Worldwide Media and Paper Sizes»), agrupadas como a HP: ISO 216, ANSI, ARCH, JIS e DIN 476, mais o grupo **Ecrã** com os tamanhos para redes sociais.
 - **Orientação** em ícones (ao alto / horizontal), ao estilo do diálogo de impressão da HP.

@@ -10,6 +10,7 @@ contextBridge.exposeInMainWorld('native', {
   writeInFolder: opts => ipcRenderer.invoke('write-in-folder', opts),
   autosaveWrite: data => ipcRenderer.invoke('autosave-write', data),
   autosaveRead: () => ipcRenderer.invoke('autosave-read'),
+  readPdfFont: rel => ipcRenderer.invoke('read-pdf-font', rel),
   fetchJSON: url => ipcRenderer.invoke('fetch-json', url),
   fetchDataURL: url => ipcRenderer.invoke('fetch-data-url', url),
   onOpenPath: cb => ipcRenderer.on('open-path', (_e, p) => cb(p))
