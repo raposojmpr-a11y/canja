@@ -185,6 +185,11 @@ ipcMain.handle('read-pdf-font', (_e, rel) => {
   return Uint8Array.from(fs.readFileSync(path.join(dir, name)));
 });
 
+ipcMain.handle('autosave-clear', () => {
+  fs.rmSync(autosavePath(), { force: true });
+  return true;
+});
+
 ipcMain.handle('autosave-read', () => {
   try { return fs.readFileSync(autosavePath(), 'utf8'); } catch { return null; }
 });

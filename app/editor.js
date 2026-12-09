@@ -1854,6 +1854,10 @@
       } catch (e) { console.warn('autosave', e); }
     }, 1500);
   }
+  async function clearAutosave() {
+    clearTimeout(autosaveTimer);
+    try { if (native) await native.autosaveClear(); else localStorage.removeItem('jrstudio-autosave'); } catch { /* */ }
+  }
   async function readAutosave() { try { return native ? await native.autosaveRead() : localStorage.getItem('jrstudio-autosave'); } catch { return null; } }
 
   // ---------- exportar ----------
@@ -2431,6 +2435,15 @@
         $('#continueName').textContent = `${d.name} · ${sizeText} · ${d.pages.length} pág.`;
         $('#continueThumb').src = d.thumb || '';
         $('#btnContinue').onclick = () => openFromText(raw, d.filePath || null);
+        $('#forgetAsk').classList.add('hidden');
+        $('#btnForget').onclick = () => $('#forgetAsk').classList.remove('hidden');
+        $('#forgetNo').onclick = () => $('#forgetAsk').classList.add('hidden');
+        $('#forgetYes').onclick = async () => {
+          await clearAutosave();
+          doc = null; // para não voltar a ser gravado ao regressar ao início
+          box.classList.add('hidden');
+          toast('Removido dos recentes');
+        };
         box.classList.remove('hidden');
       } catch { box.classList.add('hidden'); }
     } else box.classList.add('hidden');
