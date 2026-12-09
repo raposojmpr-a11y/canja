@@ -33,25 +33,40 @@
         <h1 tabindex="-1">O que vais criar hoje?</h1>
         <div class="hero-chips" id="heroChips"></div>
       </div>
-      <section id="homeProjects" aria-label="Projetos">
+      <section id="homeProjects" class="home-projects-start" aria-label="Projetos">
         <div class="home-section-head hidden" id="homeProjectsHead">
           <h2 tabindex="-1">Projetos</h2>
           <button type="button" class="btn" id="btnOpenProjects"><i data-ic="folder-open" aria-hidden="true"></i>Abrir ficheiro</button>
         </div>
-        <p class="home-empty hidden" id="homeProjectsEmpty" role="status">Ainda não há projetos recentes.</p>
-        <div id="continueBox" class="continue hidden" style="position:relative">
-          <img id="continueThumb" alt="">
-          <div>
-            <div class="muted small">Último design</div>
-            <div id="continueName" class="strong"></div>
-            <button class="btn primary" id="btnContinue">Continuar a editar</button>
-          </div>
-          <button type="button" class="continue-x" id="btnForget" style="position:absolute;top:8px;right:8px" title="Apagar projeto" aria-label="Apagar projeto"><i data-ic="x" aria-hidden="true"></i></button>
-          <div class="continue-ask hidden" id="forgetAsk" role="group" aria-labelledby="forgetMessage">
-            <span id="forgetMessage"></span>
-            <button type="button" class="btn" id="forgetNo">Cancelar</button><button type="button" class="btn danger" id="forgetYes">Apagar</button>
+        <button type="button" class="history-folder hidden" id="btnOpenHistory" aria-controls="homeHistory">
+          <i data-ic="folder-open" aria-hidden="true"></i>
+          <span><strong>Histórico</strong><small>Designs por data</small></span>
+          <i data-ic="chevron-right" aria-hidden="true"></i>
+        </button>
+        <div id="homeProjectsOverview">
+          <p class="home-empty hidden" id="homeProjectsEmpty" role="status">Ainda não há projetos recentes.</p>
+          <div id="continueBox" class="continue hidden" style="position:relative">
+            <img id="continueThumb" alt="">
+            <div>
+              <div class="muted small">Último design</div>
+              <div id="continueName" class="strong"></div>
+              <button class="btn primary" id="btnContinue">Continuar a editar</button>
+            </div>
+            <button type="button" class="continue-x" id="btnForget" style="position:absolute;top:8px;right:8px" title="Apagar projeto" aria-label="Apagar projeto"><i data-ic="x" aria-hidden="true"></i></button>
+            <div class="continue-ask hidden" id="forgetAsk" role="group" aria-labelledby="forgetMessage">
+              <span id="forgetMessage"></span>
+              <button type="button" class="btn" id="forgetNo">Cancelar</button><button type="button" class="btn danger" id="forgetYes">Apagar</button>
+            </div>
           </div>
         </div>
+        <section id="homeHistory" class="hidden" aria-labelledby="homeHistoryTitle">
+          <nav class="history-path" aria-label="Localização em Projetos">
+            <button type="button" class="btn" id="btnBackProjects"><i data-ic="chevron-left" aria-hidden="true"></i>Projetos</button>
+          </nav>
+          <h2 id="homeHistoryTitle" tabindex="-1">Histórico</h2>
+          <p class="home-empty" id="homeHistoryStatus" role="status"></p>
+          <div id="homeHistoryGroups"></div>
+        </section>
       </section>
       <section id="homeCreate" aria-labelledby="homeCreateTitle">
         <h2 id="homeCreateTitle" tabindex="-1">Criar um design</h2>
@@ -421,6 +436,7 @@
 <script src="units.js"></script>
 <script src="data.js"></script>
 <script src="pdf-import.js"></script>
+<script src="project-history.js"></script>
 <script src="editor.js"></script>
 </body>
 </html>

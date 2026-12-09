@@ -2,6 +2,8 @@ const { app, BrowserWindow, ipcMain, dialog, shell, net } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { configureAiBridge } = require('./mcp/electron');
+const { createProjectHistory } = require('./project-history');
+const { isProjectId, projectId } = require('./app/project-history');
 
 let win;
 let pendingOpen = null;
@@ -95,6 +97,7 @@ app.whenReady().then(() => {
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
 
 const autosavePath = () => path.join(app.getPath('userData'), 'autosave.jrstudio');
+const projectHistory = createProjectHistory(path.join(userData, 'project-history'));
 let deletingDesign = false;
 
 function readAutosave() {
@@ -134,6 +137,46 @@ function checkDesignFile(file) {
   return true;
 }
 
+function archiveDesign(raw, design) {
+  let association = null;
+  if (design.filePath) {
+    const file = designPath(design.filePath);
+    if (savePaths.has(file) || JSON.parse(readAutosave())?.filePath === design.filePath) {
+      try {
+        if (checkDesignFile(file)) association = { filePath: file, realPath: fs.realpathSync(file) };
+      } catch (error) { console.warn('Histórico: ficheiro original indisponível', error.message); }
+    }
+    // Um ficheiro antigo mantém o mesmo ID mesmo que deixe de existir.
+    if (!isProjectId(design.projectId)) design = { ...design, projectId: projectId(design, file) };
+  }
+  projectHistory.save(raw, design, association);
+}
+
+ipcMain.handle('project-history-save', (_e, raw) => archiveDesign(raw, JSON.parse(raw)));
+ipcMain.handle('project-history-list', () => projectHistory.list());
+ipcMain.handle('project-history-open', (_e, id) => {
+  const record = projectHistory.read(id);
+  if (!record) return null;
+  const { entry, raw } = record;
+  let filePath = null;
+  if (entry.filePath) {
+    try {
+      const file = designPath(entry.filePath);
+      if (fs.lstatSync(file).isFile() && fs.realpathSync(file) === entry.realPath) {
+        const original = JSON.parse(fs.readFileSync(file, 'utf8'));
+        if (Number.isInteger(original?.width) && Number.isInteger(original?.height) && Array.isArray(original?.pages) &&
+            (!isProjectId(original.projectId) || original.projectId === id)) {
+          savePaths.set(file, entry.realPath);
+          filePath = file;
+        }
+      }
+    } catch (error) {
+      if (error.code !== 'ENOENT') console.warn('Histórico: ficheiro original indisponível', error.message);
+    }
+  }
+  return { raw, filePath };
+});
+
 ipcMain.handle('get-pending-open', () => {
   const f = pendingOpen; pendingOpen = null;
   if (!f) return null;
@@ -146,7 +189,7 @@ function readOfferedDesign(file) {
 }
 ipcMain.handle('read-path', (_e, file) => readOfferedDesign(file));
 
-ipcMain.handle('save-dialog', async (_e, { defaultName, filters, data, encoding, filePath }) => {
+ipcMain.handle('save-dialog', async (_e, { defaultName, filters, data, encoding, filePath, copyOf, copyId }) => {
   let target = null;
   if (savePaths.has(filePath) && fs.existsSync(filePath) && fs.realpathSync(filePath) === savePaths.get(filePath)) {
     target = filePath;
@@ -159,10 +202,18 @@ ipcMain.handle('save-dialog', async (_e, { defaultName, filters, data, encoding,
     if (r.canceled || !r.filePath) return null;
     target = path.resolve(r.filePath);
   }
+  const copying = isProjectId(copyId) && typeof copyOf === 'string' && path.isAbsolute(copyOf) &&
+    /\.canja$/i.test(target) && encoding !== 'binary' && target !== copyOf &&
+    !(savePaths.has(copyOf) && fs.existsSync(target) && fs.realpathSync(target) === savePaths.get(copyOf));
+  if (copying) {
+    const design = JSON.parse(data);
+    design.projectId = copyId;
+    data = JSON.stringify(design);
+  }
   if (encoding === 'binary') fs.writeFileSync(target, Buffer.from(data));
   else fs.writeFileSync(target, data, 'utf8');
   savePaths.set(target, fs.realpathSync(target));
-  return target;
+  return copying ? { path: target, projectId: copyId } : target;
 });
 
 ipcMain.handle('choose-folder', async () => {
@@ -219,6 +270,8 @@ ipcMain.handle('autosave-write', (_e, data) => {
   try {
     fs.writeFileSync(temporary, data, 'utf8');
     fs.renameSync(temporary, target);
+    try { archiveDesign(data, design); }
+    catch (error) { console.warn('Histórico do projeto', error); }
     return true;
   } finally {
     if (fs.existsSync(temporary)) fs.rmSync(temporary, { force: true });
@@ -235,7 +288,14 @@ ipcMain.handle('read-pdf-font', (_e, rel) => {
 ipcMain.handle('autosave-clear', clearAutosave);
 
 ipcMain.handle('autosave-read', () => {
-  try { return readAutosave(); } catch { return null; }
+  try {
+    const raw = readAutosave();
+    if (raw) {
+      try { archiveDesign(raw, JSON.parse(raw)); }
+      catch (error) { console.warn('Não foi possível recuperar o último design para o histórico', error); }
+    }
+    return raw;
+  } catch { return null; }
 });
 
 ipcMain.handle('trash-design', async (_e, savedAt) => {
@@ -250,6 +310,7 @@ ipcMain.handle('trash-design', async (_e, savedAt) => {
       if (checkDesignFile(file)) await shell.trashItem(file);
       savePaths.delete(file);
     }
+    projectHistory.remove(projectId(design, design.filePath || null));
     // Pode ter chegado uma gravação de outro design enquanto o sistema movia o ficheiro.
     if (readAutosave() === raw) clearAutosave();
     return true;

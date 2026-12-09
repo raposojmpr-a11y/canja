@@ -8,6 +8,8 @@
   const D = window.JRDATA;
   const UI = window.UI_ICONS || {};
   const native = window.native || null;
+  const projectHistory = window.CanjaProjectHistory;
+  const webHistory = native ? null : projectHistory.createWebHistory();
   const EXTRA = ['id', 'name', 'locked', 'isBg', 'isBgImg', 'isTemp', 'isIcon', 'frameShape', 'selectable', 'evented', 'hasControls',
     'lockMovementX', 'lockMovementY', 'lockRotation', 'lockScalingX', 'lockScalingY', 'editable', 'hoverCursor', 'effect'];
   const CLIP_MARK = '__JRSTUDIO_CLIP__';
@@ -228,7 +230,8 @@
   const presetDpi = (width, height) => D.presets.some(p => printPreset(p) &&
     ((p.w === width && p.h === height) || (p.h === width && p.w === height))) ? 300 : 96;
   function newDoc(w, h, name, dpi = 96, size = null, initialPage = null) {
-    doc = { name: name || 'Design sem título', width: Math.round(w), height: Math.round(h), dpi, pages: [blankPage()], uploads: [], filePath: null,
+    preservePreviousDesign();
+    doc = { projectId: projectHistory.newProjectId(), name: name || 'Design sem título', width: Math.round(w), height: Math.round(h), dpi, pages: [blankPage()], uploads: [], filePath: null,
       unit: size && size.unit === 'mm' ? 'mm' : 'px', mm: size && size.unit === 'mm' ? { w: size.mmW, h: size.mmH } : null };
     doc.pages[0].size = curSize();
     doc.pages[0].json = initialPage;
@@ -1724,7 +1727,7 @@
     });
     doc.uploads.forEach(includeAsset);
     return {
-      app: 'CANJA', version: 4, name: doc.name, width: W(), height: H(), dpi: doc.dpi, unit: doc.unit || 'px', mm: doc.mm || null,
+      app: 'CANJA', version: 4, projectId: doc.projectId, name: doc.name, width: W(), height: H(), dpi: doc.dpi, unit: doc.unit || 'px', mm: doc.mm || null,
       pages, uploads: doc.uploads, assets: resources
     };
   }
@@ -1733,19 +1736,27 @@
     if (cropCtx) finishCrop(true);
     const saving = doc;
     const data = serialize();
-    const r = native
-      ? await native.save({ defaultName: safeName(doc.name) + '.canja', filters: [{ name: 'Design CANJA', extensions: ['canja'] }], data, filePath: saveAs ? null : doc.filePath })
+    const copyOf = saveAs ? saving.filePath : null;
+    const result = native
+      ? await native.save({ defaultName: safeName(doc.name) + '.canja', filters: [{ name: 'Design CANJA', extensions: ['canja'] }],
+        data, filePath: saveAs ? null : doc.filePath, copyOf, copyId: copyOf ? projectHistory.newProjectId() : null })
       : await saveOut({ name: safeName(doc.name) + '.canja', data, mime: 'application/json' });
+    const r = result?.path || result;
     if (r) {
+      if (result.projectId) {
+        if (doc === saving) preservePreviousDesign(result.projectId);
+        saving.projectId = result.projectId;
+      }
       if (native) saving.filePath = r;
       if (doc !== saving) return r;
-      if (native) scheduleAutosave();
+      await saveAutosave();
+      if (doc !== saving) return r;
       $('#saveState').textContent = 'Guardado';
       toast('Design guardado');
     }
     return r;
   }
-  function openFromText(text, filePath) {
+  function openFromText(text, filePath, historyId) {
     let d;
     try {
       d = JSON.parse(text, (key, value) => ['__proto__', 'constructor', 'prototype'].includes(key) ? undefined : value);
@@ -1755,6 +1766,8 @@
       toast('Este ficheiro não é um design válido do CANJA');
       return;
     }
+    const projectId = historyId || projectHistory.projectId(d, filePath);
+    preservePreviousDesign(projectId);
     const importedAssets = new Map();
     const importSource = src => {
       if (isImageData(src)) return storeAsset(src);
@@ -1768,7 +1781,7 @@
     };
     const dpi = Number.isFinite(d.dpi) && d.dpi >= 10 && d.dpi <= 1200 ? d.dpi : presetDpi(d.width, d.height);
     const mm = d.unit === 'mm' && d.mm && U.validSize('mm', d.mm.w, d.mm.h) ? { w: d.mm.w, h: d.mm.h } : null;
-    doc = { name: typeof d.name === 'string' && d.name || 'Design', width: d.width, height: d.height, dpi, unit: mm ? 'mm' : 'px', mm, uploads: (Array.isArray(d.uploads) ? d.uploads : []).map(importSource).filter(Boolean), filePath,
+    doc = { projectId, name: typeof d.name === 'string' && d.name || 'Design', width: d.width, height: d.height, dpi, unit: mm ? 'mm' : 'px', mm, uploads: (Array.isArray(d.uploads) ? d.uploads : []).map(importSource).filter(Boolean), filePath,
       pages: d.pages.map(p => {
         const raw = p && p.canvas !== undefined ? p.canvas : p; // compatível com a versão 1
         const title = typeof p?.title === 'string' ? p.title : '';
@@ -1795,6 +1808,7 @@
         return { ...blankPage(), json: JSON.stringify(c), title, size, margins };
       }) };
     if (!doc.pages.length) doc.pages.push({ ...blankPage(), size: curSize() });
+    doc.pages[0].thumb = projectHistory.projectSummary(d, filePath).thumb || null;
     cur = 0;
     applyPageSize(0);
     openEditor(true);
@@ -1803,7 +1817,8 @@
     toast('A abrir PDF…', 20000);
     const { width, height, pages } = await window.readPDFPages(data,
       (i, total) => toast(`A importar página ${i} de ${total}…`, 20000), storeAsset);
-    doc = { name, width, height, dpi: 96, uploads: [], filePath: null,
+    preservePreviousDesign();
+    doc = { projectId: projectHistory.newProjectId(), name, width, height, dpi: 96, uploads: [], filePath: null,
       pages: pages.map(page => ({
         ...blankPage(),
         json: JSON.stringify({ objects: [{
@@ -1826,7 +1841,8 @@
     const width = Math.max(50, Math.ceil(bounds.width * scale)), height = Math.max(50, Math.ceil(bounds.height * scale));
     group.set({ scaleX: scale, scaleY: scale, name: 'Gráfico SVG' });
     group.setPositionByOrigin(new fabric.Point((width - bounds.width * scale) / 2, (height - bounds.height * scale) / 2), 'left', 'top');
-    doc = { name, width, height, dpi: 96, uploads: [], filePath: null, pages: [{
+    preservePreviousDesign();
+    doc = { projectId: projectHistory.newProjectId(), name, width, height, dpi: 96, uploads: [], filePath: null, pages: [{
       ...blankPage(), json: JSON.stringify({ objects: [group.toObject(EXTRA)] })
     }] };
     cur = 0;
@@ -1873,31 +1889,76 @@
       try { doc.pages[cur].thumb = canvas.toDataURL({ format: 'jpeg', quality: 0.7, multiplier: 200 / (Math.max(W(), H()) * zoom) }); } catch { /* */ }
     }, 400);
   }
+  let lastSnapshotAt = 0;
+  function autosaveSnapshot() {
+    let thumb = doc.pages[0].thumb;
+    if (!loading && cur === 0) {
+      try { thumb = canvas.toDataURL({ format: 'jpeg', quality: 0.7, multiplier: 200 / (Math.max(W(), H()) * zoom) }); }
+      catch { /* manter a última miniatura disponível */ }
+    }
+    lastSnapshotAt = Math.max(Date.now(), lastSnapshotAt + 1);
+    return { ...designPayload(), filePath: doc.filePath, thumb, savedAt: lastSnapshotAt };
+  }
+  function historySave(raw, design) {
+    return native ? native.historySave(raw) : webHistory.save(raw, design);
+  }
+  function historyFailure(error) {
+    console.warn('Histórico do projeto', error);
+    toast('Não foi possível guardar este design no Histórico');
+  }
+  function preservePreviousDesign(nextId) {
+    if (!doc || doc.projectId === nextId) return;
+    clearTimeout(autosaveTimer);
+    autosaveTimer = null;
+    if (cropCtx) finishCrop(true);
+    try {
+      const design = autosaveSnapshot();
+      historySave(JSON.stringify(design), design).catch(historyFailure);
+    } catch (error) { historyFailure(error); }
+  }
+  async function saveAutosave() {
+    clearTimeout(autosaveTimer);
+    autosaveTimer = null;
+    if (!doc || cropCtx) return;
+    try {
+      const design = autosaveSnapshot(), raw = JSON.stringify(design);
+      if (native) await native.autosaveWrite(raw);
+      else {
+        try { localStorage.setItem('jrstudio-autosave', raw); } catch { /* histórico em IndexedDB */ }
+        await historySave(raw, design);
+      }
+    } catch (error) { historyFailure(error); }
+  }
   function scheduleAutosave() {
     clearTimeout(autosaveTimer);
-    autosaveTimer = setTimeout(async () => {
-      if (!doc || cropCtx) return;
-      try {
-        const payload = designPayload();
-        payload.filePath = doc.filePath; payload.thumb = doc.pages[0].thumb; payload.savedAt = Date.now();
-        const s = JSON.stringify(payload);
-        if (native) await native.autosaveWrite(s); else { try { localStorage.setItem('jrstudio-autosave', s); } catch { /* */ } }
-      } catch (e) { console.warn('autosave', e); }
-    }, 1500);
+    autosaveTimer = setTimeout(saveAutosave, 1500);
   }
-  async function deleteRecentDesign(raw, savedAt) {
+  async function deleteRecentDesign(raw, summary, savedAt) {
     clearTimeout(autosaveTimer);
+    autosaveTimer = null;
     try {
       if (native) return await native.trashDesign(savedAt);
       if (localStorage.getItem('jrstudio-autosave') !== raw) return false;
-      localStorage.removeItem('jrstudio-autosave');
+      await webHistory.remove(summary.id);
+      if (localStorage.getItem('jrstudio-autosave') === raw) localStorage.removeItem('jrstudio-autosave');
       return true;
     } catch (error) {
       console.warn('Não foi possível apagar a gravação automática', error);
       return false;
     }
   }
-  async function readAutosave() { try { return native ? await native.autosaveRead() : localStorage.getItem('jrstudio-autosave'); } catch { return null; } }
+  async function readAutosave() {
+    try {
+      if (native) return await native.autosaveRead();
+      const raw = localStorage.getItem('jrstudio-autosave');
+      if (raw) {
+        try { await webHistory.save(raw); }
+        catch (error) { console.warn('Histórico do projeto', error); }
+      }
+      return raw;
+    } catch { return null; }
+  }
+  window.addEventListener('pagehide', () => { if (autosaveTimer) void saveAutosave(); });
 
   // ---------- exportar ----------
   $('#exportScale').oninput = e => { $('#exportScaleVal').textContent = e.target.value + '×'; };
@@ -2463,12 +2524,15 @@
       savePage();
       updateUndoButtons(); updateCtx(); refreshLayers(); updateBgDot();
       $('#saveState').textContent = fromFile ? 'Aberto' : '';
-      scheduleThumb(); scheduleAutosave();
+      scheduleThumb();
+      void saveAutosave();
     });
   }
   async function showHome() {
+    const visit = ++homeVisit;
     updateRecentDesign(null);
-    if (doc) { if (cropCtx) finishCrop(true); flushCommitNow(); savePage(); scheduleAutosave(); }
+    if (cropCtx) finishCrop(true);
+    const saved = doc && saveAutosave();
     hideFloatbar(); closeSidepops(); closePopover();
     $('#editor').classList.add('hidden'); $('#home').classList.remove('hidden');
     if (homeView !== 'start') {
@@ -2476,22 +2540,23 @@
       $('#homeSearch').value = '';
       filterHome('');
     }
-    await new Promise(r => setTimeout(r, doc ? 1600 : 0));
+    await saved;
     const raw = await readAutosave();
-    if ($('#home').classList.contains('hidden')) return;
+    if (visit !== homeVisit || $('#home').classList.contains('hidden')) return;
     if (raw) {
       try {
         const d = JSON.parse(raw);
+        const summary = projectHistory.projectSummary(d, native ? d.filePath : null);
         const sizeText = d.unit === 'mm' && d.mm ? `${U.normFor(d.mm.w, d.mm.h) || ''} ${U.fmtMm(d.mm.w)} × ${U.fmtMm(d.mm.h)} mm`.trim() : `${d.width}×${d.height} px`;
         $('#continueName').textContent = `${d.name} · ${sizeText} · ${d.pages.length} pág.`;
-        $('#continueThumb').src = d.thumb || '';
+        $('#continueThumb').src = summary.thumb;
         const resume = $('#btnContinue'), remove = $('#btnForget'), ask = $('#forgetAsk');
         const cancel = $('#forgetNo'), confirm = $('#forgetYes');
         const setConfirmation = open => {
           ask.classList.toggle('hidden', !open);
           remove.disabled = resume.disabled = open;
         };
-        resume.onclick = () => openFromText(raw, native ? d.filePath || null : null);
+        resume.onclick = () => openFromText(raw, native ? d.filePath || null : null, summary.id);
         setConfirmation(false);
         remove.onclick = () => {
           const warning = native && d.filePath ? 'O ficheiro vai para a Reciclagem.' : 'Esta ação não pode ser anulada.';
@@ -2507,7 +2572,7 @@
           const previousDoc = doc;
           const home = $('#home');
           home.inert = true;
-          const deleted = await deleteRecentDesign(raw, d.savedAt);
+          const deleted = await deleteRecentDesign(raw, summary, d.savedAt);
           home.inert = false;
           if (!deleted) {
             toast('Não foi possível apagar o projeto');
@@ -2528,22 +2593,96 @@
     $('#homeProjectsEmpty').classList.toggle('hidden', available !== false);
   }
 
+  let homeVisit = 0;
   let homeView = 'start';
+  let historyVersion = 0;
+  let historyEntries = null;
+  const historyDate = new Intl.DateTimeFormat('pt-PT', { dateStyle: 'long' });
+
+  function renderHistory(query) {
+    if (!historyEntries) return;
+    const groups = $('#homeHistoryGroups'), status = $('#homeHistoryStatus');
+    const found = historyEntries.filter(entry => norm(entry.name).includes(norm(query)));
+    groups.replaceChildren();
+    status.textContent = found.length ? '' : historyEntries.length
+      ? 'Não foram encontrados designs com esse nome.' : 'Ainda não há designs no histórico.';
+    let activeDay, grid;
+    for (const entry of found) {
+      const day = entry.savedAt ? historyDate.format(entry.savedAt) : 'Sem data';
+      if (day !== activeDay) {
+        activeDay = day;
+        const section = el('section', 'history-group');
+        const title = el('h3');
+        title.textContent = day;
+        grid = el('div', 'preset-grid');
+        section.append(title, grid);
+        groups.appendChild(section);
+      }
+      const card = el('button', 'preset history-project', '<div class="shape"></div><b></b>');
+      card.type = 'button';
+      card.querySelector('b').textContent = entry.name;
+      const shape = card.querySelector('.shape');
+      if (entry.thumb) {
+        const image = new Image();
+        image.alt = '';
+        image.loading = 'lazy';
+        image.src = entry.thumb;
+        shape.appendChild(image);
+      } else shape.innerHTML = '<i data-ic="file" aria-hidden="true"></i>';
+      paintIcons(card);
+      card.onclick = async () => {
+        card.disabled = true;
+        try {
+          const record = native ? await native.historyOpen(entry.id) : { raw: await webHistory.read(entry.id), filePath: null };
+          if (homeView !== 'history' || $('#home').classList.contains('hidden')) return;
+          if (!record?.raw) throw new Error('Design indisponível');
+          openFromText(record.raw, record.filePath, entry.id);
+        } catch (error) {
+          console.warn('Histórico do projeto', error);
+          toast('Não foi possível abrir o design do histórico');
+        } finally { card.disabled = false; }
+      };
+      grid.appendChild(card);
+    }
+  }
+
+  async function loadHistory() {
+    const version = ++historyVersion;
+    historyEntries = null;
+    $('#homeHistoryGroups').replaceChildren();
+    $('#homeHistoryStatus').textContent = 'A carregar o histórico…';
+    try {
+      const entries = native ? await native.historyList() : await webHistory.list();
+      if (homeView !== 'history' || version !== historyVersion) return;
+      historyEntries = entries.sort((a, b) => b.savedAt - a.savedAt || a.name.localeCompare(b.name, 'pt-PT'));
+      renderHistory($('#homeSearch').value);
+    } catch (error) {
+      console.warn('Histórico do projeto', error);
+      if (homeView === 'history' && version === historyVersion) $('#homeHistoryStatus').textContent = 'Não foi possível carregar o histórico.';
+    }
+  }
+
   function showHomeView(view) {
     homeView = view;
     $('#homeWelcome').classList.toggle('hidden', view !== 'start');
-    $('#homeProjects').classList.toggle('hidden', view !== 'start' && view !== 'projects');
+    $('#homeProjects').classList.toggle('hidden', view !== 'start' && view !== 'projects' && view !== 'history');
+    $('#homeProjects').classList.toggle('home-projects-start', view === 'start');
     $('#homeProjectsHead').classList.toggle('hidden', view !== 'projects');
+    $('#btnOpenHistory').classList.toggle('hidden', view !== 'projects');
+    $('#homeProjectsOverview').classList.toggle('hidden', view === 'history');
+    $('#homeHistory').classList.toggle('hidden', view !== 'history');
     $('#homeCreate').classList.toggle('hidden', view !== 'start' && view !== 'create');
     $('#homeTemplates').classList.toggle('hidden', view !== 'templates');
     $$('#homeNav [data-view]').forEach(button => {
-      if (button.dataset.view === view) button.setAttribute('aria-current', 'page');
+      if (button.dataset.view === (view === 'history' ? 'projects' : view)) button.setAttribute('aria-current', 'page');
       else button.removeAttribute('aria-current');
     });
     const search = $('#homeSearch');
-    search.placeholder = view === 'templates' ? 'Pesquisar modelos' : 'Que tipo de design queres criar?';
-    search.setAttribute('aria-label', view === 'templates' ? 'Pesquisar modelos' : 'Pesquisar formatos');
+    const searchLabel = view === 'history' ? 'Pesquisar no histórico' : view === 'templates' ? 'Pesquisar modelos' : 'Pesquisar formatos';
+    search.placeholder = view === 'start' || view === 'create' ? 'Que tipo de design queres criar?' : searchLabel;
+    search.setAttribute('aria-label', searchLabel);
     if (view === 'templates') populateHomeTemplates();
+    if (view === 'history') loadHistory();
     $('#homeContent').scrollTop = 0;
   }
   function populateHomeTemplates() {
@@ -2578,6 +2717,16 @@
         document.getElementById(button.getAttribute('aria-controls')).querySelector('h1,h2').focus();
       };
     });
+    $('#btnOpenHistory').onclick = () => {
+      search.value = '';
+      showHomeView('history');
+      $('#homeHistoryTitle').focus();
+    };
+    $('#btnBackProjects').onclick = () => {
+      search.value = '';
+      showHomeView('projects');
+      $('#btnOpenHistory').focus();
+    };
     const g = $('#presetGrid');
     D.presets.forEach(p => {
       const k = 90 / Math.max(p.w, p.h);
@@ -2590,6 +2739,7 @@
       const b = el('button', '', c); b.onclick = () => { $('#homeSearch').value = c; filterHome(c); }; $('#heroChips').appendChild(b);
     });
     search.oninput = () => {
+      if (homeView === 'history') { renderHistory(search.value); return; }
       if (homeView === 'projects') showHomeView('create');
       filterHome(search.value);
     };

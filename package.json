@@ -62,6 +62,7 @@
     "files": [
       "main.js",
       "preload.js",
+      "project-history.js",
       "mcp/**/*.js",
       "app/**/*",
       "!**/*.map",
