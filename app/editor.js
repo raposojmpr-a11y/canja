@@ -2206,10 +2206,14 @@
   function sizePanel(root, { unit: u0 = 'mm', w: w0 = 594, h: h0 = 841, dpi: d0 = 150, name: n0 = 'A1' } = {}) {
     root.innerHTML = `
       <div class="unit-toggle" role="group" aria-label="Unidade"><button data-u="mm">Milímetros (mm)</button><button data-u="px">Píxeis (px)</button></div>
+      <div class="sp-label">Orientação</div>
+      <div class="orient-toggle" role="group" aria-label="Orientação">
+        <button data-o="portrait" title="Ao alto (retrato)"><span class="o-ic o-portrait"></span>Ao alto (retrato)</button>
+        <button data-o="landscape" title="Horizontal (paisagem)"><span class="o-ic o-landscape"></span>Horizontal (paisagem)</button>
+      </div>
       <div class="size-row">
         <label>Largura<input type="number" class="sp-w" step="any"></label><span class="times">×</span>
         <label>Altura<input type="number" class="sp-h" step="any"></label>
-        <button class="sq sp-rot" title="Rodar (trocar largura e altura)" aria-label="Rodar"><i data-ic="rotate-clockwise"></i></button>
         <label class="sp-dpi-field">Resolução<select class="sp-dpi"><option value="72">72 dpi</option><option value="150">150 dpi</option><option value="300">300 dpi</option></select></label>
       </div>
       <div class="size-err" role="alert"></div>
@@ -2236,6 +2240,7 @@
     function update() {
       const a = +w.value, b = +h.value;
       const ok = U.validSize(unit, a, b);
+      root.querySelectorAll('.orient-toggle button').forEach(x => x.classList.toggle('on', a === b ? false : (x.dataset.o === 'landscape') === (a > b)));
       q('.size-err').textContent = ok ? '' : unit === 'mm'
         ? `Usa entre ${U.LIMITS.mmMin} e ${U.LIMITS.mmMax} mm` : `Usa entre ${U.LIMITS.pxMin} e ${U.LIMITS.pxMax} px`;
       q('.sp-dpi-field').classList.toggle('hidden', unit !== 'mm');
@@ -2259,7 +2264,11 @@
     root.querySelectorAll('.unit-toggle button').forEach(b => b.onclick = () => setUnit(b.dataset.u));
     w.oninput = h.oninput = () => { name = 'Personalizado'; update(); };
     dpiSel.onchange = update;
-    q('.sp-rot').onclick = () => { [w.value, h.value] = [h.value, w.value]; update(); };
+    root.querySelectorAll('.orient-toggle button').forEach(b => b.onclick = () => {
+      const a = +w.value, c = +h.value, wantLand = b.dataset.o === 'landscape';
+      if ((a > c) !== wantLand && a !== c) { w.value = c; h.value = a; }
+      update();
+    });
     const showGroup = g => {
       groups.querySelectorAll('button').forEach(x => x.classList.toggle('on', x.dataset.g === g));
       grid.querySelectorAll('.norm').forEach(x => x.classList.toggle('hidden', x.dataset.g !== g));
