@@ -22,17 +22,17 @@
       <h1>O que vais criar hoje?</h1>
       <div class="hero-chips" id="heroChips"></div>
     </div>
-    <div id="continueBox" class="continue hidden">
-      <button class="continue-x" id="btnForget" title="Remover dos recentes" aria-label="Remover dos recentes"><i data-ic="x"></i></button>
-      <div class="continue-ask hidden" id="forgetAsk">
-        <span>Remover este design dos recentes? Se não o guardaste num ficheiro, perde-se.</span>
-        <button class="btn" id="forgetNo">Cancelar</button><button class="btn danger" id="forgetYes">Remover</button>
-      </div>
+    <div id="continueBox" class="continue hidden" style="position:relative">
       <img id="continueThumb" alt="">
       <div>
         <div class="muted small">Último design</div>
         <div id="continueName" class="strong"></div>
         <button class="btn primary" id="btnContinue">Continuar a editar</button>
+      </div>
+      <button type="button" class="continue-x" id="btnForget" style="position:absolute;top:8px;right:8px" title="Apagar projeto" aria-label="Apagar projeto"><i data-ic="x" aria-hidden="true"></i></button>
+      <div class="continue-ask hidden" id="forgetAsk" role="group" aria-labelledby="forgetMessage">
+        <span id="forgetMessage"></span>
+        <button type="button" class="btn" id="forgetNo">Cancelar</button><button type="button" class="btn danger" id="forgetYes">Apagar</button>
       </div>
     </div>
     <h2>Criar um design</h2>

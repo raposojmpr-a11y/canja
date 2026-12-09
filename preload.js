@@ -11,6 +11,7 @@ contextBridge.exposeInMainWorld('native', {
   autosaveWrite: data => ipcRenderer.invoke('autosave-write', data),
   autosaveRead: () => ipcRenderer.invoke('autosave-read'),
   autosaveClear: () => ipcRenderer.invoke('autosave-clear'),
+  trashDesign: savedAt => ipcRenderer.invoke('trash-design', savedAt),
   readPdfFont: rel => ipcRenderer.invoke('read-pdf-font', rel),
   fetchJSON: url => ipcRenderer.invoke('fetch-json', url),
   fetchDataURL: url => ipcRenderer.invoke('fetch-data-url', url),

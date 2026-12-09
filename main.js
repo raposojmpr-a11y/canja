@@ -93,6 +93,44 @@ app.whenReady().then(() => {
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
 
 const autosavePath = () => path.join(app.getPath('userData'), 'autosave.jrstudio');
+let deletingDesign = false;
+
+function readAutosave() {
+  try { return fs.readFileSync(autosavePath(), 'utf8'); }
+  catch (error) {
+    if (error.code === 'ENOENT') return null;
+    throw error;
+  }
+}
+
+function clearAutosave() {
+  fs.rmSync(autosavePath(), { force: true });
+  return true;
+}
+
+function designPath(file) {
+  if (typeof file !== 'string' || !path.isAbsolute(file) || !/\.(canja|jrstudio|json)$/i.test(file)) {
+    throw new Error('Caminho do design inválido');
+  }
+  return path.resolve(file);
+}
+
+function checkDesignFile(file) {
+  const stat = fs.lstatSync(file, { throwIfNoEntry: false });
+  if (!stat) return false;
+  const real = fs.realpathSync(file);
+  const expected = savePaths.get(file) || file;
+  const samePath = process.platform === 'win32' ? real.toLowerCase() === expected.toLowerCase() : real === expected;
+  if (!stat.isFile() || !samePath || real === autosavePath()) throw new Error('Ficheiro de design inválido');
+  if (!savePaths.has(file)) {
+    // Gravações automáticas de sessões anteriores não têm um caminho registado em memória.
+    const design = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (!Number.isInteger(design?.width) || !Number.isInteger(design?.height) || !Array.isArray(design?.pages)) {
+      throw new Error('Ficheiro de design inválido');
+    }
+  }
+  return true;
+}
 
 ipcMain.handle('get-pending-open', () => {
   const f = pendingOpen; pendingOpen = null;
@@ -169,6 +207,13 @@ ipcMain.handle('open-dialog', async () => {
 ipcMain.handle('autosave-write', (_e, data) => {
   const target = autosavePath();
   const temporary = target + '.tmp';
+  const design = JSON.parse(data);
+  if (design.filePath) {
+    const file = designPath(design.filePath);
+    if (!savePaths.has(file) && JSON.parse(readAutosave())?.filePath !== design.filePath) {
+      throw new Error('Ficheiro de design não autorizado');
+    }
+  }
   try {
     fs.writeFileSync(temporary, data, 'utf8');
     fs.renameSync(temporary, target);
@@ -185,13 +230,33 @@ ipcMain.handle('read-pdf-font', (_e, rel) => {
   return Uint8Array.from(fs.readFileSync(path.join(dir, name)));
 });
 
-ipcMain.handle('autosave-clear', () => {
-  fs.rmSync(autosavePath(), { force: true });
-  return true;
-});
+ipcMain.handle('autosave-clear', clearAutosave);
 
 ipcMain.handle('autosave-read', () => {
-  try { return fs.readFileSync(autosavePath(), 'utf8'); } catch { return null; }
+  try { return readAutosave(); } catch { return null; }
+});
+
+ipcMain.handle('trash-design', async (_e, savedAt) => {
+  if (deletingDesign) return false;
+  deletingDesign = true;
+  try {
+    const raw = readAutosave();
+    const design = JSON.parse(raw);
+    if (!design || design.savedAt !== savedAt) return false;
+    if (design.filePath) {
+      const file = designPath(design.filePath);
+      if (checkDesignFile(file)) await shell.trashItem(file);
+      savePaths.delete(file);
+    }
+    // Pode ter chegado uma gravação de outro design enquanto o sistema movia o ficheiro.
+    if (readAutosave() === raw) clearAutosave();
+    return true;
+  } catch (error) {
+    console.error('Não foi possível apagar o projeto', error);
+    return false;
+  } finally {
+    deletingDesign = false;
+  }
 });
 
 // Pedidos à internet feitos no processo principal (evita CORS e mantém o canvas exportável)

@@ -30,6 +30,9 @@ jobs:
       - run: npm ci
       - name: Preparar fontes e ícones
         run: node scripts/build-assets.js
+      - name: Atualizar a versão dos recursos web
+        run: |
+          sed -E -i '/<(link|script)[[:space:]]/ s@((href|src)="[[:alnum:]_./-]+)"@\1?v='"$GITHUB_SHA"'"@g' app/index.html
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

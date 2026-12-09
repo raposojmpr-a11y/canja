@@ -1712,7 +1712,11 @@
     const r = native
       ? await native.save({ defaultName: safeName(doc.name) + '.canja', filters: [{ name: 'Design CANJA', extensions: ['canja'] }], data, filePath: saveAs ? null : doc.filePath })
       : await saveOut({ name: safeName(doc.name) + '.canja', data, mime: 'application/json' });
-    if (r) { if (native) doc.filePath = r; $('#saveState').textContent = 'Guardado'; toast('Design guardado'); }
+    if (r) {
+      if (native) { doc.filePath = r; scheduleAutosave(); }
+      $('#saveState').textContent = 'Guardado';
+      toast('Design guardado');
+    }
   }
   function openFromText(text, filePath) {
     let d;
@@ -1854,9 +1858,17 @@
       } catch (e) { console.warn('autosave', e); }
     }, 1500);
   }
-  async function clearAutosave() {
+  async function deleteRecentDesign(raw, savedAt) {
     clearTimeout(autosaveTimer);
-    try { if (native) await native.autosaveClear(); else localStorage.removeItem('jrstudio-autosave'); } catch { /* */ }
+    try {
+      if (native) return await native.trashDesign(savedAt);
+      if (localStorage.getItem('jrstudio-autosave') !== raw) return false;
+      localStorage.removeItem('jrstudio-autosave');
+      return true;
+    } catch (error) {
+      console.warn('Não foi possível apagar a gravação automática', error);
+      return false;
+    }
   }
   async function readAutosave() { try { return native ? await native.autosaveRead() : localStorage.getItem('jrstudio-autosave'); } catch { return null; } }
 
@@ -2422,27 +2434,53 @@
     });
   }
   async function showHome() {
+    const box = $('#continueBox');
+    box.classList.add('hidden');
     if (doc) { if (cropCtx) finishCrop(true); flushCommitNow(); savePage(); scheduleAutosave(); }
     hideFloatbar(); closeSidepops(); closePopover();
     $('#editor').classList.add('hidden'); $('#home').classList.remove('hidden');
     await new Promise(r => setTimeout(r, doc ? 1600 : 0));
     const raw = await readAutosave();
-    const box = $('#continueBox');
+    if ($('#home').classList.contains('hidden')) return;
     if (raw) {
       try {
         const d = JSON.parse(raw);
         const sizeText = d.unit === 'mm' && d.mm ? `${U.normFor(d.mm.w, d.mm.h) || ''} ${U.fmtMm(d.mm.w)} × ${U.fmtMm(d.mm.h)} mm`.trim() : `${d.width}×${d.height} px`;
         $('#continueName').textContent = `${d.name} · ${sizeText} · ${d.pages.length} pág.`;
         $('#continueThumb').src = d.thumb || '';
-        $('#btnContinue').onclick = () => openFromText(raw, d.filePath || null);
-        $('#forgetAsk').classList.add('hidden');
-        $('#btnForget').onclick = () => $('#forgetAsk').classList.remove('hidden');
-        $('#forgetNo').onclick = () => $('#forgetAsk').classList.add('hidden');
-        $('#forgetYes').onclick = async () => {
-          await clearAutosave();
-          doc = null; // para não voltar a ser gravado ao regressar ao início
+        const resume = $('#btnContinue'), remove = $('#btnForget'), ask = $('#forgetAsk');
+        const cancel = $('#forgetNo'), confirm = $('#forgetYes');
+        const setConfirmation = open => {
+          ask.classList.toggle('hidden', !open);
+          remove.disabled = resume.disabled = open;
+        };
+        resume.onclick = () => openFromText(raw, native ? d.filePath || null : null);
+        setConfirmation(false);
+        remove.onclick = () => {
+          const warning = native && d.filePath ? 'O ficheiro vai para a Reciclagem.' : 'Esta ação não pode ser anulada.';
+          $('#forgetMessage').textContent = `Apagar "${d.name}"? ${warning}`;
+          setConfirmation(true);
+          cancel.focus();
+        };
+        cancel.onclick = () => {
+          setConfirmation(false);
+          remove.focus();
+        };
+        confirm.onclick = async () => {
+          const previousDoc = doc;
+          const home = $('#home');
+          home.inert = true;
+          const deleted = await deleteRecentDesign(raw, d.savedAt);
+          home.inert = false;
+          if (!deleted) {
+            toast('Não foi possível apagar o projeto');
+            cancel.focus();
+            return;
+          }
+          if (doc === previousDoc) doc = null;
           box.classList.add('hidden');
-          toast('Removido dos recentes');
+          $('#btnOpenHome').focus();
+          toast('Projeto apagado');
         };
         box.classList.remove('hidden');
       } catch { box.classList.add('hidden'); }
