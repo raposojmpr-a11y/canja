@@ -16,6 +16,7 @@ A parte de impressão (folha em mm, normas, PDF em tamanho real, DXF) está em `
 | 7 | ⏳ | Melhorar o recorte de imagem e o menu de contexto | ajpgtech/design-editor (MIT) | Comparar com o que o CANJA já tem. |
 | 8 | ⏳ | Painel de modelos e pesquisa de elementos | LidoJS, kenvinlu/canva-editor | Só referência de interface (React, sem Fabric). |
 | 9 | ✅ Feito (09/12) | Versão web (GitHub Pages) para usar sem instalar | — | https://raposojmpr-a11y.github.io/canja/ — guardar e exportar por descarga do browser. |
+| 10 | ⏳ | Botão para mudar a app para inglês na hora (PT ⇄ EN), sem reiniciar | — | Botão na barra de cima (ex.: «PT · EN»). Passar todos os textos da interface (`index.html`, `editor.js`, menus, avisos, normas, nomes das margens, `main.js`) para um dicionário `app/i18n/pt.json` + `en.json` e uma função `t('chave')`. Ao trocar, atualizar os textos no DOM sem perder o trabalho aberto. Guardar a escolha (`localStorage` na web, definições na app). Começar pelo idioma do sistema. Os nomes das normas (A4, ANSI…) não mudam; as margens do Word passam a Normal/Narrow/Moderate/Wide/Mirrored. Rever também o README em inglês. |
 
 Legenda: ✅ feito · ⏳ por fazer. O que já foi feito está detalhado em `CHANGELOG.md`.
 
