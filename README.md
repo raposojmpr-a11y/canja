@@ -8,7 +8,8 @@ O nome soa a «Canva», a ferramenta que inspirou a aplicação, e é também a 
 
 ## Funcionalidades
 - Interface do editor: barra lateral (Design, Elementos, Texto, Carregar, Fotos, Desenhar, Fundo, Camadas), barra contextual, barra flutuante sobre a seleção e menu do botão direito
-- 16 tamanhos prontos + personalizado; 13 modelos que se adaptam ao tamanho
+- 16 tamanhos prontos + tamanho personalizado em **mm ou px**, com as **Normas** de papel (ISO A/B, ANSI, ARCH); 13 modelos que se adaptam ao tamanho
+- Réguas em mm e tamanho real na barra de baixo nos designs em mm
 - Páginas empilhadas com título, mover, duplicar, eliminar; grelha de páginas; modo Apresentar
 - Texto com 30 fontes Google incluídas (offline) + fontes do Windows, efeitos (sombra, elevar, contorno, oco, néon, fundo, falha, eco) e texto curvo
 - Formas, linhas, ~6 900 ícones Tabler pesquisáveis (também em português), emojis e molduras de imagem
@@ -17,7 +18,11 @@ O nome soa a «Canva», a ferramenta que inspirou a aplicação, e é também a 
 - Guias inteligentes entre objetos, alinhar/distribuir, posição exata, transparência, bloquear, agrupar, copiar/colar estilo
 - Desenho livre (caneta e marcador)
 - Desfazer/refazer, atalhos, gravação automática
-- Exportar PNG (fundo transparente opcional), JPG, SVG e PDF multipágina, em 0,5× a 4×; ficheiros `.canja` (os antigos `.jrstudio` continuam a abrir)
+- Exportar **DXF** (CAD, mm, 1:1), JPG, **PDF no tamanho real** (imprime a 100 % no HP Click ou noutro plotter), PNG (fundo transparente opcional) e **SVG em mm**; ficheiros `.canja` (os antigos `.jrstudio` continuam a abrir)
+
+## Usar no browser
+
+Versão web, sem instalar nada: https://raposojmpr-a11y.github.io/canja/
 
 ## Instalar ou usar sem instalação
 

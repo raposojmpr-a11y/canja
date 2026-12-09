@@ -1,6 +1,20 @@
 # Plano: exportação para plotter (HP Click) e folha com medidas livres
 
-Estado: **por implementar**. Este documento é só a referência para uma futura versão.
+Estado: **fase 1 implementada a 09/12/2026** (ramo `feat/folha-mm-exportacao`). Capturas em `docs/capturas/`.
+
+Feito na fase 1:
+- Criar design em mm ou px, com Normas (secções 4, 5 e 5.1); resolução 72/150/300 dpi, ajustada automaticamente nas folhas muito grandes (lado máximo 16 000 px).
+- Tamanho físico exato guardado no design (`unit`, `mm`, `dpi`); ficheiros antigos abrem como antes.
+- PDF em tamanho real (jsPDF em mm), SVG em mm, menu de exportação DXF · JPG · PDF · PNG · SVG com as opções de cada formato.
+- DXF: AutoCAD R12 (AC1009) em vez de R2000, por ser o formato que mais programas abrem; texto como TEXT (centrado/à direita respeitados), acentos como \U+XXXX; layers por tipo (FOLHA, FORMAS, LINHAS, TEXTO, ICONES), não por objeto.
+- Réguas em mm e barra de estado com norma · mm · dpi.
+- Testes: `npm test` (conversões, normas, MediaBox do A0, DXF mínimo).
+
+Fica para a fase 2:
+- Tamanho diferente por página (hoje todas as páginas do design têm o mesmo tamanho).
+- PDF vetorial (svg2pdf.js), sangria e marcas de corte (opções já visíveis no menu, desativadas).
+- Renderização em mosaico para folhas acima de 16 000 px (hoje baixa-se o dpi).
+- Testar no HP Click real e abrir o DXF no LibreCAD/SketchUp.
 Registado em 08/12/2026, a pedido do João: o Canva não permite exportar PDF para plotter com as medidas pretendidas.
 
 ## 1. Problema atual (v1.1.0)

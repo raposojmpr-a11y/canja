@@ -12,7 +12,8 @@
     "dist:ia32": "electron-builder --win nsis zip --ia32",
     "dist:x64": "electron-builder --win nsis zip --x64",
     "dist": "electron-builder --win nsis zip portable --arm64 --x64 --ia32",
-    "dist:portable": "electron-builder --win portable --arm64 --x64 --ia32"
+    "dist:portable": "electron-builder --win portable --arm64 --x64 --ia32",
+    "test": "node --test test/*.test.js"
   },
   "devDependencies": {
     "@fontsource/abril-fatface": "^5.3.1",
