@@ -319,3 +319,7 @@ kbd{margin-left:auto;font:11px var(--font);color:var(--muted)}
 .seg button.on{background:var(--accent);color:#fff}
 .o-ic{display:inline-block;border:2px solid currentColor;border-radius:2px}
 .o-portrait{width:12px;height:17px}.o-landscape{width:17px;height:12px}
+.scope-row{margin:4px 0 10px}
+.seg.seg-text button{width:auto;padding:0 14px;font-weight:600;font-size:13px}
+.pg-size{font-size:11px;color:var(--accent);background:var(--accent-soft);border-radius:6px;padding:2px 6px;white-space:nowrap}
+.scope-row .seg{align-self:flex-start}

@@ -102,6 +102,23 @@
   const U = window.CANJA_UNITS;
   // Tamanho físico da folha em mm: exato para designs criados em mm, derivado do dpi nos outros.
   const docMm = () => doc.mm && doc.mm.w > 0 && doc.mm.h > 0 ? doc.mm : { w: U.pxToMm(W(), doc.dpi), h: U.pxToMm(H(), doc.dpi) };
+  // Cada página tem o seu tamanho; doc.width/height/dpi/unit/mm espelham a página atual.
+  const curSize = () => ({ width: doc.width, height: doc.height, dpi: doc.dpi, unit: doc.unit || 'px', mm: doc.mm ? { ...doc.mm } : null });
+  const sizeOf = p => p.size || curSize();
+  const mmOf = z => z.mm && z.mm.w > 0 ? z.mm : { w: U.pxToMm(z.width, z.dpi), h: U.pxToMm(z.height, z.dpi) };
+  const sizeLabelOf = z => {
+    if (z.unit !== 'mm') return `${z.width} × ${z.height} px`;
+    const m = mmOf(z), n = U.normFor(m.w, m.h);
+    return `${n ? n + ' · ' : ''}${U.fmtMm(m.w)} × ${U.fmtMm(m.h)} mm`;
+  };
+  const mixedSizes = () => new Set(doc.pages.map(p => { const z = sizeOf(p); return z.width + 'x' + z.height + 'x' + z.dpi; })).size > 1;
+  function applyPageSize(i) {
+    const z = doc.pages[i].size;
+    if (!z) return false;
+    const changed = z.width !== doc.width || z.height !== doc.height || z.dpi !== doc.dpi;
+    Object.assign(doc, { width: z.width, height: z.height, dpi: z.dpi, unit: z.unit, mm: z.mm ? { ...z.mm } : null });
+    return changed;
+  }
   const docSizeLabel = () => {
     const m = docMm(), norm = U.normFor(m.w, m.h);
     return `${norm ? norm + ' · ' : ''}${U.fmtMm(m.w)} × ${U.fmtMm(m.h)} mm`;
@@ -213,6 +230,7 @@
   function newDoc(w, h, name, dpi = 96, size = null) {
     doc = { name: name || 'Design sem título', width: Math.round(w), height: Math.round(h), dpi, pages: [blankPage()], uploads: [], filePath: null,
       unit: size && size.unit === 'mm' ? 'mm' : 'px', mm: size && size.unit === 'mm' ? { w: size.mmW, h: size.mmH } : null };
+    doc.pages[0].size = curSize();
     cur = 0;
     openEditor();
   }
@@ -323,7 +341,7 @@
       const block = el('div', 'page-block' + (i === cur ? ' active' : ''));
       block.style.width = Math.max(pw, 300) + 'px';
       const head = el('div', 'page-head');
-      head.innerHTML = `<span class="pg-no">Página ${i + 1}</span><input placeholder="Adicionar título da página">
+      head.innerHTML = `<span class="pg-no">Página ${i + 1}</span>${mixedSizes() ? `<span class="pg-size">${sizeLabelOf(i === cur ? curSize() : sizeOf(p))}</span>` : ''}<input placeholder="Adicionar título da página">
         <div class="page-tools">
           <button data-a="up" title="Mover para cima"><i data-ic="chevron-up"></i></button>
           <button data-a="down" title="Mover para baixo"><i data-ic="chevron-down"></i></button>
@@ -335,7 +353,12 @@
       inp.onchange = () => { p.title = inp.value; scheduleAutosave(); };
       head.querySelectorAll('button').forEach(b => b.onclick = e => { e.stopPropagation(); pageAction(b.dataset.a, i); });
       const surf = el('div', 'page-surface');
-      surf.style.width = pw + 'px'; surf.style.height = ph + 'px';
+      if (i === cur) { surf.style.width = pw + 'px'; surf.style.height = ph + 'px'; }
+      else {
+        const z = sizeOf(p), m = mmOf(z), pxPerMm = pw / docMm().w;
+        surf.style.width = Math.round(m.w * pxPerMm) + 'px'; surf.style.height = Math.round(m.h * pxPerMm) + 'px';
+        block.style.width = Math.max(Math.round(m.w * pxPerMm), 300) + 'px';
+      }
       if (i === cur) { surf.appendChild(canvas.wrapperEl); if (doc.unit === 'mm') addRulers(surf, pw, ph); }
       else {
         const img = el('img'); img.alt = ''; if (p.preview) img.src = p.preview; surf.appendChild(img);
@@ -385,7 +408,10 @@
     surf.classList.add('with-rulers');
     surf.append(make(true), make(false), corner);
   }
-  const previewScale = () => Math.min(zoom * (window.devicePixelRatio || 1), 2, pixelScaleLimit(W(), H(), 2.5e6));
+  const previewScale = (z = curSize()) => {
+    const screenPerPx = zoom * doc.dpi / z.dpi; // mesma escala física da página atual
+    return Math.min(screenPerPx * (window.devicePixelRatio || 1), 2, pixelScaleLimit(z.width, z.height, 2.5e6));
+  };
   const previewIsCurrent = (page, mult) => page.preview && page.previewJSON === page.json &&
     Math.max(page.previewZoom / mult, mult / page.previewZoom) <= 1.25;
 
@@ -395,13 +421,14 @@
     previewTimer = setTimeout(async () => {
       for (const [i, p] of design.pages.entries()) {
         if (sequence !== previewSequence) return;
-        if (i === cur || previewIsCurrent(p, mult)) continue;
+        const pm = previewScale(sizeOf(p));
+        if (i === cur || previewIsCurrent(p, pm)) continue;
         const json = p.json;
         try {
-          const preview = await renderJSONToURL(json, mult, 'jpeg', 0.85);
+          const preview = await renderJSONToURL(json, pm, 'jpeg', 0.85, false, sizeOf(p));
           if (sequence !== previewSequence) return;
           if (p.json !== json) continue;
-          Object.assign(p, { preview, previewZoom: mult, previewJSON: json });
+          Object.assign(p, { preview, previewZoom: pm, previewJSON: json });
           const img = pagesCol.children[i]?.querySelector('.page-surface>img');
           if (img) img.src = preview;
         } catch (error) { console.warn('Pré-visualização', error); }
@@ -424,6 +451,7 @@
     flushCommitNow(); savePage(); capturePreview();
     cur = Math.max(0, Math.min(doc.pages.length - 1, i));
     undoStack = []; redoStack = [];
+    if (applyPageSize(cur)) { tplKey = ''; setZoom(zoom, true); renderTemplateThumbs(); }
     return loadJSON(doc.pages[cur].json, () => {
       savePage(); buildPages(); updateUndoButtons(); refreshLayers(); updateCtx(); scheduleThumb(); updateBgDot();
       const blk = pagesCol.children[cur]; if (blk) blk.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
@@ -434,12 +462,13 @@
     flushCommitNow(); savePage(); capturePreview();
     const P = doc.pages;
     if ((a === 'add' || a === 'dup') && i < cur) cur++;
-    if (a === 'add') { P.splice(i + 1, 0, blankPage()); gotoPage(i + 1, () => {}); }
+    if (a === 'add') { P.splice(i + 1, 0, { ...blankPage(), size: { ...sizeOf(P[i]) } }); gotoPage(i + 1, () => {}); }
     else if (a === 'dup') { const p = P[i]; P.splice(i + 1, 0, { ...p, title: p.title ? p.title + ' (cópia)' : '' }); gotoPage(i + 1, () => {}); }
     else if (a === 'del') {
       if (P.length < 2) { toast('O design precisa de pelo menos uma página'); return; }
       P.splice(i, 1); cur = Math.min(i === cur ? i : cur > i ? cur - 1 : cur, P.length - 1);
       undoStack = []; redoStack = [];
+      if (applyPageSize(cur)) setZoom(zoom, true);
       loadJSON(P[cur].json, () => { buildPages(); updateUndoButtons(); refreshLayers(); });
     } else if (a === 'up' || a === 'down') {
       const j = a === 'up' ? i - 1 : i + 1; if (j < 0 || j >= P.length) return;
@@ -809,8 +838,8 @@
     sc.backgroundColor = transparent ? null : '#ffffff';
     return sc.toCanvasElement(multiplier, { width, height });
   }
-  function renderJSONToURL(json, multiplier, format = 'png', quality = 0.92, transparent = false) {
-    const width = W(), height = H();
+  function renderJSONToURL(json, multiplier, format = 'png', quality = 0.92, transparent = false, size = null) {
+    const width = size ? size.width : W(), height = size ? size.height : H();
     return renderPage(json, sc => pageBitmap(sc, width, height, multiplier, transparent).toDataURL('image/' + format, quality));
   }
   function renderPageBlob(json, width, height, scale, mime, quality, transparent) {
@@ -1648,7 +1677,8 @@
     const pages = doc.pages.map(p => {
       const canvas = p.json ? JSON.parse(p.json) : null;
       visitCanvasJSON(canvas, object => includeAsset(object.src));
-      return { title: p.title || '', canvas };
+      const z = p === doc.pages[cur] ? curSize() : sizeOf(p);
+      return { title: p.title || '', canvas, size: z };
     });
     doc.uploads.forEach(includeAsset);
     return {
@@ -1692,7 +1722,12 @@
       pages: d.pages.map(p => {
         const raw = p && p.canvas !== undefined ? p.canvas : p; // compatível com a versão 1
         const title = typeof p?.title === 'string' ? p.title : '';
-        if (!raw || typeof raw !== 'object') return { ...blankPage(), title };
+        const ps = p && p.size, okPx = v => Number.isInteger(v) && v >= U.LIMITS.pxMin && v <= U.LIMITS.pxMax;
+        const size = ps && okPx(ps.width) && okPx(ps.height) && Number.isFinite(ps.dpi) && ps.dpi >= 10 && ps.dpi <= 1200
+          ? { width: ps.width, height: ps.height, dpi: ps.dpi, unit: ps.unit === 'mm' && ps.mm && U.validSize('mm', ps.mm.w, ps.mm.h) ? 'mm' : 'px',
+            mm: ps.unit === 'mm' && ps.mm && U.validSize('mm', ps.mm.w, ps.mm.h) ? { w: ps.mm.w, h: ps.mm.h } : null }
+          : { width: d.width, height: d.height, dpi, unit: mm ? 'mm' : 'px', mm: mm ? { ...mm } : null };
+        if (!raw || typeof raw !== 'object') return { ...blankPage(), title, size };
         const c = {};
         for (const key of ['version', 'objects', 'background', 'backgroundImage', 'overlay', 'overlayImage', 'clipPath']) {
           if (Object.hasOwn(raw, key)) c[key] = raw[key];
@@ -1706,10 +1741,11 @@
             object.source = null;
           }
         });
-        return { ...blankPage(), json: JSON.stringify(c), title };
+        return { ...blankPage(), json: JSON.stringify(c), title, size };
       }) };
-    if (!doc.pages.length) doc.pages.push(blankPage());
+    if (!doc.pages.length) doc.pages.push({ ...blankPage(), size: curSize() });
     cur = 0;
+    applyPageSize(0);
     openEditor(true);
   }
   async function openPDF(data, name) {
@@ -1809,7 +1845,7 @@
     $('#btnDoExport').textContent = 'Exportar ' + kind.toUpperCase();
     const fitSel = $('#exportFit'), keep = fitSel.value;
     fitSel.innerHTML = '';
-    const opt0 = el('option', '', ''); opt0.value = ''; opt0.textContent = 'Tamanho da folha · ' + docSizeLabel(); fitSel.appendChild(opt0);
+    const opt0 = el('option', '', ''); opt0.value = ''; opt0.textContent = mixedSizes() ? 'Tamanho de cada página' : 'Tamanho da folha · ' + docSizeLabel(); fitSel.appendChild(opt0);
     U.NORM_GROUPS.forEach(g => {
       const og = document.createElement('optgroup'); og.label = g;
       U.NORMS.filter(n => n.group === g).forEach(n => { const o = el('option', '', ''); o.value = n.name; o.textContent = `${n.name} · ${U.fmtMm(n.w)} × ${U.fmtMm(n.h)} mm`; og.appendChild(o); });
@@ -1829,15 +1865,15 @@
   $('#exportType').onchange = updateExportMenu;
   $('#exportFit').onchange = updateExportMenu;
   // Saída numa norma diferente da folha: encaixa o design ao centro, mantendo as proporções.
-  function outFit() {
+  function outFit(m = docMm()) {
     const n = U.NORMS.find(x => x.name === $('#exportFit').value);
     if (!n) return null;
-    const m = docMm(), land = m.w > m.h;
+    const land = m.w > m.h;
     const tw = land ? n.h : n.w, th = land ? n.w : n.h;
     const s = Math.min(tw / m.w, th / m.h);
     return { name: n.name + (land ? ' horizontal' : ''), w: tw, h: th, s, ox: (tw - m.w * s) / 2, oy: (th - m.h * s) / 2 };
   }
-  const outLabel = () => { const f = outFit(); return f ? `${f.name} · ${U.fmtMm(f.w)} × ${U.fmtMm(f.h)} mm` : docSizeLabel(); };
+  const outLabel = () => { const f = outFit(); return f ? `${f.name} · ${U.fmtMm(f.w)} × ${U.fmtMm(f.h)} mm` : mixedSizes() ? 'tamanho de cada página' : docSizeLabel(); };
   $('#btnExport').onclick = e => {
     e.stopPropagation(); const m = $('#exportMenu'); const open = m.classList.contains('hidden'); $$('.menu').forEach(x => x.classList.add('hidden'));
     if (!open) return; m.classList.remove('hidden');
@@ -1848,28 +1884,30 @@
   async function exportAs(kind, pages = 'all', scale = 1, transparent = false) {
     if (cropCtx) finishCrop(true);
     flushCommitNow(); savePage();
-    const { width, height, dpi } = doc;
     const base = safeName(doc.name);
     canvas.discardActiveObject(); canvas.requestRenderAll();
-    const list = doc.pages.map(({ json }, index) => ({ json, index }))
+    doc.pages[cur].size = curSize();
+    const list = doc.pages.map((p, index) => ({ json: p.json, index, size: sizeOf(p) }))
       .filter(({ index }) => kind === 'pdf' || pages === 'all' || index === cur);
     const total = doc.pages.length;
     const requested = kind === 'pdf' ? Math.max(scale, 1.5) : scale;
-    const multiplier = Math.min(requested, pixelScaleLimit(width, height, 120e6));
+    const multOf = z => Math.min(requested, pixelScaleLimit(z.width, z.height, 120e6));
+    const multiplier = Math.min(...list.map(x => multOf(x.size)));
     const reduction = kind !== 'svg' && multiplier < requested
       ? ` · escala reduzida para ${new Intl.NumberFormat('pt-PT', { maximumFractionDigits: 2 }).format(multiplier)}×` : '';
     try {
       if (kind === 'pdf') {
         toast('A gerar PDF…' + reduction, 20000);
         const { jsPDF } = window.jspdf;
-        const mm = docMm(), fitTo = outFit();
-        const size = fitTo ? [fitTo.w, fitTo.h] : [mm.w, mm.h];
-        const orient = size[0] >= size[1] ? 'landscape' : 'portrait';
-        const place = fitTo ? [fitTo.ox, fitTo.oy, mm.w * fitTo.s, mm.h * fitTo.s] : [0, 0, ...size];
-        const pdf = new jsPDF({ orientation: orient, unit: 'mm', format: size, compress: true });
-        for (const [n, { json }] of list.entries()) {
-          const image = await renderPageBlob(json, width, height, multiplier, 'image/jpeg', 0.93, false);
-          if (n > 0) pdf.addPage(size, orient);
+        let pdf = null;
+        for (const { json, size: z } of list) {
+          const mm = mmOf(z), fitTo = outFit(mm);
+          const size = fitTo ? [fitTo.w, fitTo.h] : [mm.w, mm.h];
+          const orient = size[0] >= size[1] ? 'landscape' : 'portrait';
+          const place = fitTo ? [fitTo.ox, fitTo.oy, mm.w * fitTo.s, mm.h * fitTo.s] : [0, 0, ...size];
+          const image = await renderPageBlob(json, z.width, z.height, multOf(z), 'image/jpeg', 0.93, false);
+          if (!pdf) pdf = new jsPDF({ orientation: orient, unit: 'mm', format: size, compress: true });
+          else pdf.addPage(size, orient);
           pdf.addImage(new Uint8Array(await image.arrayBuffer()), 'JPEG', ...place, undefined, 'FAST');
         }
         const data = pdf.output('arraybuffer');
@@ -1885,11 +1923,12 @@
         const svg = kind === 'svg';
         const mime = svg ? 'image/svg+xml' : kind === 'jpg' ? 'image/jpeg' : 'image/png';
         const encoding = svg ? undefined : 'binary';
-        for (const { json, index } of list) {
+        for (const { json, index, size: z } of list) {
           const name = `${base}${total > 1 ? '-' + (index + 1) : ''}.${kind}`;
+          const { width, height } = z, mm = mmOf(z);
           const data = svg
-            ? await renderPage(json, sc => sc.toSVG({ width: U.round(docMm().w, 3) + 'mm', height: U.round(docMm().h, 3) + 'mm', viewBox: { x: 0, y: 0, width, height } }))
-            : await renderPageBlob(json, width, height, multiplier, mime, 0.92, transparent && kind === 'png');
+            ? await renderPage(json, sc => sc.toSVG({ width: U.round(mm.w, 3) + 'mm', height: U.round(mm.h, 3) + 'mm', viewBox: { x: 0, y: 0, width, height } }))
+            : await renderPageBlob(json, width, height, multOf(z), mime, 0.92, transparent && kind === 'png');
           if (folder) {
             await native.writeInFolder({ folder, name, data: svg ? data : await data.arrayBuffer(), encoding });
           } else if (multiple) {
@@ -1909,8 +1948,8 @@
     if (!c || typeof c !== 'string' || c === 'transparent') return null;
     try { const col = new fabric.Color(c); return col.getAlpha() === 0 ? null : col.getSource(); } catch { return null; }
   }
-  function dxfEntities(sc) {
-    const m = docMm(), kx = m.w / W(), ky = m.h / H();
+  function dxfEntities(sc, z = curSize()) {
+    const m = mmOf(z), kx = m.w / z.width, ky = m.h / z.height;
     const toMm = ([x, y]) => [x * kx, m.h - y * ky];
     const out = [{ type: 'poly', layer: 'FOLHA', closed: true, color: 8, points: [[0, 0], [m.w, 0], [m.w, m.h], [0, m.h]] }];
     let skipped = 0;
@@ -1955,19 +1994,20 @@
     const folder = native && multiple ? await native.chooseFolder() : null;
     if (native && multiple && !folder) return;
     toast('A gerar DXF…', 20000);
-    let skippedAll = 0;
-    const fitTo = outFit(), m0 = docMm();
-    const m = fitTo ? { w: fitTo.w, h: fitTo.h } : m0;
-    const fitEntities = ents => !fitTo ? ents : [
-      { type: 'poly', layer: 'FOLHA', closed: true, color: 8, points: [[0, 0], [m.w, 0], [m.w, m.h], [0, m.h]] },
-      ...ents.map(e => {
-        const T = ([x, y]) => [x * fitTo.s + fitTo.ox, y * fitTo.s + fitTo.oy];
-        if (e.type === 'poly') return { ...e, layer: e.layer === 'FOLHA' ? 'DESIGN' : e.layer, points: e.points.map(T) };
-        if (e.type === 'circle') { const [cx, cy] = T([e.cx, e.cy]); return { ...e, cx, cy, r: e.r * fitTo.s }; }
-        const [x, y] = T([e.x, e.y]); return { ...e, x, y, height: e.height * fitTo.s, lineGap: (e.lineGap || 0) * fitTo.s };
-      })];
-    for (const { json, index } of list) {
-      const { entities, skipped } = await renderPage(json, sc => dxfEntities(sc));
+    let skippedAll = 0, fitted = false;
+    for (const { json, index, size: z } of list) {
+      const fitTo = outFit(mmOf(z));
+      if (fitTo) fitted = true;
+      const m = fitTo ? { w: fitTo.w, h: fitTo.h } : mmOf(z);
+      const fitEntities = ents => !fitTo ? ents : [
+        { type: 'poly', layer: 'FOLHA', closed: true, color: 8, points: [[0, 0], [m.w, 0], [m.w, m.h], [0, m.h]] },
+        ...ents.map(e => {
+          const T = ([x, y]) => [x * fitTo.s + fitTo.ox, y * fitTo.s + fitTo.oy];
+          if (e.type === 'poly') return { ...e, layer: e.layer === 'FOLHA' ? 'DESIGN' : e.layer, points: e.points.map(T) };
+          if (e.type === 'circle') { const [cx, cy] = T([e.cx, e.cy]); return { ...e, cx, cy, r: e.r * fitTo.s }; }
+          const [x, y] = T([e.x, e.y]); return { ...e, x, y, height: e.height * fitTo.s, lineGap: (e.lineGap || 0) * fitTo.s };
+        })];
+      const { entities, skipped } = await renderPage(json, sc => dxfEntities(sc, z));
       skippedAll += skipped;
       const data = U.dxf(fitEntities(entities), { width: m.w, height: m.h });
       const name = `${base}${total > 1 ? '-' + (index + 1) : ''}.dxf`;
@@ -1978,7 +2018,7 @@
         if (!r) return;
       }
     }
-    toast(`DXF exportado · ${outLabel()}${fitTo ? '' : ' · 1:1 em mm'}` + (skippedAll ? ` · ${skippedAll} imagem(ns) não exportada(s)` : ''), 6000);
+    toast(`DXF exportado · ${outLabel()}${fitted ? '' : ' · 1:1 em mm'}` + (skippedAll ? ` · ${skippedAll} imagem(ns) não exportada(s)` : ''), 6000);
   }
   window.__dxfEntities = json => renderPage(json, sc => dxfEntities(sc));
 
@@ -1991,8 +2031,9 @@
     showPresent();
   }
   async function showPresent() {
-    const m = Math.min(screen.width / W(), screen.height / H()) * (window.devicePixelRatio || 1);
-    $('#presentImg').src = await renderJSONToURL(doc.pages[presIdx].json, m, 'jpeg', 0.92);
+    const z = sizeOf(doc.pages[presIdx]);
+    const m = Math.min(screen.width / z.width, screen.height / z.height) * (window.devicePixelRatio || 1);
+    $('#presentImg').src = await renderJSONToURL(doc.pages[presIdx].json, m, 'jpeg', 0.92, false, z);
   }
   function endPresent() { $('#present').classList.add('hidden'); if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); }
   $('#present').onclick = () => { if (presIdx < doc.pages.length - 1) { presIdx++; showPresent(); } else endPresent(); };
@@ -2006,7 +2047,9 @@
     sheetPanel = doc.unit === 'mm'
       ? sizePanel($('#sheetPanel'), { unit: 'mm', w: U.round(m.w, 1), h: U.round(m.h, 1), dpi: doc.dpi, name: named ? named.replace(' horizontal', '') : 'Personalizado' })
       : sizePanel($('#sheetPanel'), { unit: 'px', w: W(), h: H(), dpi: 150, name: 'Personalizado' });
-    $('#sheetNow').textContent = 'Folha atual: ' + (doc.unit === 'mm' ? `${docSizeLabel()} · ${doc.dpi} dpi` : `${W()} × ${H()} px`);
+    $('#sheetNow').textContent = `Página ${cur + 1} de ${doc.pages.length}: ` + (doc.unit === 'mm' ? `${docSizeLabel()} · ${doc.dpi} dpi` : `${W()} × ${H()} px`) + (mixedSizes() ? ' · as páginas têm tamanhos diferentes' : '');
+    $('#resizeScopeRow').classList.toggle('hidden', doc.pages.length < 2);
+    $('#resizeScope').querySelectorAll('button').forEach(x => x.classList.toggle('on', x.dataset.s === 'cur'));
     $('#resizeModal').classList.remove('hidden');
   }
   function doResize() {
@@ -2015,29 +2058,38 @@
     const { sz } = r, nw = sz.pxW, nh = sz.pxH;
     if (cropCtx) finishCrop(true);
     flushCommitNow(); savePage();
+    doc.pages[cur].size = curSize();
     const scaleContent = $('#resizeScale').checked;
-    // Ajustar: encaixa o conteúdo na nova folha. Sem ajustar: mantém o tamanho real (mm) e a posição a partir do canto.
-    const k = scaleContent ? Math.min(nw / W(), nh / H()) : sz.dpi / doc.dpi;
-    const dx = scaleContent ? (nw - W() * k) / 2 : 0, dy = scaleContent ? (nh - H() * k) / 2 : 0;
-    doc.pages.forEach(p => {
-      if (!p.json) return;
-      const j = JSON.parse(p.json);
-      j.objects.forEach(o => {
-        if (o.isBg) { Object.assign(o, { left: 0, top: 0, width: nw, height: nh, scaleX: 1, scaleY: 1 }); return; }
-        if (o.isBgImg) { const kk = Math.max(nw / o.width, nh / o.height); Object.assign(o, { left: nw / 2, top: nh / 2, scaleX: kk, scaleY: kk }); return; }
-        if (k === 1 && !dx && !dy) return;
-        o.left = o.left * k + dx; o.top = o.top * k + dy;
-        o.scaleX = (o.scaleX || 1) * k; o.scaleY = (o.scaleY || 1) * k;
-      });
-      p.json = JSON.stringify(j); p.thumb = null; p.preview = null;
+    const all = $('#resizeScope [data-s="all"]').classList.contains('on');
+    const newSize = { width: nw, height: nh, dpi: sz.dpi, unit: sz.unit, mm: sz.unit === 'mm' ? { w: sz.mmW, h: sz.mmH } : null };
+    doc.pages.forEach((p, i) => {
+      if (!all && i !== cur) return;
+      const old = sizeOf(p);
+      // Ajustar: encaixa o conteúdo na nova folha. Sem ajustar: mantém o tamanho real (mm) e a posição a partir do canto.
+      const k = scaleContent ? Math.min(nw / old.width, nh / old.height) : sz.dpi / old.dpi;
+      const dx = scaleContent ? (nw - old.width * k) / 2 : 0, dy = scaleContent ? (nh - old.height * k) / 2 : 0;
+      if (p.json) {
+        const j = JSON.parse(p.json);
+        j.objects.forEach(o => {
+          if (o.isBg) { Object.assign(o, { left: 0, top: 0, width: nw, height: nh, scaleX: 1, scaleY: 1 }); return; }
+          if (o.isBgImg) { const kk = Math.max(nw / o.width, nh / o.height); Object.assign(o, { left: nw / 2, top: nh / 2, scaleX: kk, scaleY: kk }); return; }
+          if (k === 1 && !dx && !dy) return;
+          o.left = o.left * k + dx; o.top = o.top * k + dy;
+          o.scaleX = (o.scaleX || 1) * k; o.scaleY = (o.scaleY || 1) * k;
+        });
+        p.json = JSON.stringify(j);
+      }
+      p.thumb = null; p.preview = null;
+      p.size = { ...newSize, mm: newSize.mm ? { ...newSize.mm } : null };
     });
-    doc.width = nw; doc.height = nh; doc.dpi = sz.dpi;
-    doc.unit = sz.unit; doc.mm = sz.unit === 'mm' ? { w: sz.mmW, h: sz.mmH } : null;
+    applyPageSize(cur);
     $('#resizeModal').classList.add('hidden');
     tplKey = '';
     state = doc.pages[cur].json;
-    gotoPage(cur, () => { fit(); renderTemplateThumbs(); scheduleAutosave(); toast('Folha: ' + (doc.unit === 'mm' ? docSizeLabel() : `${nw} × ${nh} px`)); });
+    gotoPage(cur, () => { fit(); renderTemplateThumbs(); scheduleAutosave(); toast((all ? 'Todas as páginas: ' : `Página ${cur + 1}: `) + sizeLabelOf(newSize)); });
   }
+  $('#resizeScope').querySelectorAll('button').forEach(b => b.onclick = () =>
+    $('#resizeScope').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)));
   $('#btnResize').onclick = openResize;
   $('#resizeCancel').onclick = () => $('#resizeModal').classList.add('hidden');
   $('#resizeOk').onclick = doResize;
@@ -2156,6 +2208,8 @@
 
   // ---------- ecrãs ----------
   function openEditor(fromFile) {
+    doc.pages.forEach((p, i) => { if (!p.size && i === cur) p.size = curSize(); });
+    { const z0 = curSize(); doc.pages.forEach(p => { if (!p.size) p.size = { ...z0, mm: z0.mm ? { ...z0.mm } : null }; }); }
     $('#home').classList.add('hidden'); $('#editor').classList.remove('hidden');
     $('#docName').value = doc.name;
     undoStack = []; redoStack = []; tplKey = '';

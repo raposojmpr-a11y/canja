@@ -10,8 +10,9 @@ Feito na fase 1:
 - Réguas em mm e barra de estado com norma · mm · dpi.
 - Testes: `npm test` (conversões, normas, MediaBox do A0, DXF mínimo).
 
+- 09/12: tamanho por página («Folha» → Aplicar a esta página ou a todas); PDF com páginas de tamanhos diferentes.
+
 Fica para a fase 2:
-- Tamanho diferente por página (hoje todas as páginas do design têm o mesmo tamanho).
 - PDF vetorial (svg2pdf.js), sangria e marcas de corte (opções já visíveis no menu, desativadas).
 - Renderização em mosaico para folhas acima de 16 000 px (hoje baixa-se o dpi).
 - Testar no HP Click real e abrir o DXF no LibreCAD/SketchUp.
