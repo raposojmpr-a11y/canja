@@ -3,7 +3,7 @@ const path = require('path');
 const fs = require('fs');
 const { configureAiBridge } = require('./mcp/electron');
 const { createProjectHistory } = require('./project-history');
-const { isProjectId, projectId } = require('./app/project-history');
+const { isProjectId, projectId, projectSummary } = require('./app/project-history');
 
 let win;
 let pendingOpen = null;
@@ -165,26 +165,30 @@ function readAutosaveWithHistory() {
 
 ipcMain.handle('project-history-save', (_e, raw) => archiveDesign(raw, JSON.parse(raw)));
 ipcMain.handle('project-history-list', () => projectHistory.list());
-ipcMain.handle('project-history-open', (_e, id) => {
-  const record = projectHistory.read(id);
-  if (!record) return null;
-  const { entry, raw } = record;
-  let filePath = null;
+function historyFilePath(entry) {
   if (entry.filePath) {
     try {
       const file = designPath(entry.filePath);
       if (fs.lstatSync(file).isFile() && fs.realpathSync(file) === entry.realPath) {
         const original = JSON.parse(fs.readFileSync(file, 'utf8'));
         if (Number.isInteger(original?.width) && Number.isInteger(original?.height) && Array.isArray(original?.pages) &&
-            (!isProjectId(original.projectId) || original.projectId === id)) {
-          savePaths.set(file, entry.realPath);
-          filePath = file;
+            (!isProjectId(original.projectId) || original.projectId === entry.id)) {
+          return file;
         }
       }
     } catch (error) {
       if (error.code !== 'ENOENT') console.warn('Histórico: ficheiro original indisponível', error.message);
     }
   }
+  return null;
+}
+
+ipcMain.handle('project-history-open', (_e, id) => {
+  const record = projectHistory.read(id);
+  if (!record) return null;
+  const { entry, raw } = record;
+  const filePath = historyFilePath(entry);
+  if (filePath) savePaths.set(filePath, entry.realPath);
   return { raw, filePath };
 });
 
@@ -306,21 +310,24 @@ ipcMain.handle('autosave-clear', clearAutosave);
 
 ipcMain.handle('autosave-read', readAutosaveWithHistory);
 
-ipcMain.handle('trash-design', async (_e, savedAt) => {
-  if (deletingDesign) return false;
+ipcMain.handle('trash-design', async (_e, id, savedAt, fromAutosave) => {
+  if (deletingDesign || !isProjectId(id)) return false;
   deletingDesign = true;
   try {
     const raw = readAutosave();
     const design = JSON.parse(raw);
-    if (!design || design.savedAt !== savedAt) return false;
-    if (design.filePath) {
-      const file = designPath(design.filePath);
-      if (checkDesignFile(file)) await shell.trashItem(file);
+    const autosave = design && projectSummary(design, design.filePath || null);
+    const current = autosave?.id === id;
+    if (fromAutosave ? !current || autosave.savedAt !== savedAt : current) return false;
+    const record = projectHistory.read(id);
+    if (fromAutosave ? record?.entry.savedAt > savedAt : record?.entry.savedAt !== savedAt) return false;
+    const file = fromAutosave && design.filePath ? designPath(design.filePath) : record && historyFilePath(record.entry);
+    if (file) {
+      if (!fromAutosave || checkDesignFile(file)) await shell.trashItem(file);
       savePaths.delete(file);
     }
-    projectHistory.remove(projectId(design, design.filePath || null));
-    // Pode ter chegado uma gravação de outro design enquanto o sistema movia o ficheiro.
-    if (readAutosave() === raw) clearAutosave();
+    if (!(projectHistory.read(id)?.entry.savedAt > savedAt)) projectHistory.remove(id);
+    if (current && readAutosave() === raw) clearAutosave();
     return true;
   } catch (error) {
     console.error('Não foi possível apagar o projeto', error);

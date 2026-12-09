@@ -2012,17 +2012,21 @@
     clearTimeout(autosaveTimer);
     autosaveTimer = setTimeout(saveAutosave, 1500);
   }
-  async function deleteRecentDesign(raw, summary, savedAt) {
-    clearTimeout(autosaveTimer);
-    autosaveTimer = null;
+  async function deleteRecentDesign(entry, raw) {
+    if (doc?.projectId === entry.id) {
+      clearTimeout(autosaveTimer);
+      autosaveTimer = null;
+    }
     try {
-      if (native) return await native.trashDesign(savedAt);
-      if (localStorage.getItem('jrstudio-autosave') !== raw) return false;
-      await webHistory.remove(summary.id);
-      if (localStorage.getItem('jrstudio-autosave') === raw) localStorage.removeItem('jrstudio-autosave');
+      if (native) return await native.trashDesign(entry.id, entry.savedAt, Boolean(raw));
+      const currentRaw = localStorage.getItem('jrstudio-autosave');
+      if (raw && currentRaw !== raw) return false;
+      if (!raw && currentRaw && projectHistory.projectId(JSON.parse(currentRaw)) === entry.id) return false;
+      if (!(await webHistory.remove(entry.id, entry.savedAt))) return false;
+      if (raw && localStorage.getItem('jrstudio-autosave') === raw) localStorage.removeItem('jrstudio-autosave');
       return true;
     } catch (error) {
-      console.warn('Não foi possível apagar a gravação automática', error);
+      console.warn('Não foi possível apagar o projeto', error);
       return false;
     }
   }
@@ -2669,25 +2673,25 @@
         await openFromText(record.raw, record.filePath, entry.id);
       });
       item.appendChild(card);
-      if (entry === latest) {
-        const remove = el('button', 'recent-remove', '<i data-ic="x" aria-hidden="true"></i>');
-        remove.type = 'button';
-        remove.title = 'Apagar projeto';
-        remove.setAttribute('aria-label', `Apagar ${entry.name}`);
-        remove.onclick = () => confirmRecentDeletion(raw, latest, visit);
-        paintIcons(remove);
-        item.appendChild(remove);
-      }
+      const remove = el('button', 'recent-remove', '<i data-ic="x" aria-hidden="true"></i>');
+      remove.type = 'button';
+      remove.title = 'Apagar projeto';
+      remove.setAttribute('aria-label', `Apagar ${entry.name}`);
+      remove.onclick = () => confirmRecentDeletion(entry, entry === latest ? raw : null, visit);
+      paintIcons(remove);
+      item.appendChild(remove);
       cards.appendChild(item);
     }
     $('#homeRecent').classList.toggle('hidden', !entries.length);
     $('#homeProjectsEmpty').classList.toggle('hidden', Boolean(entries.length));
   }
 
-  async function confirmRecentDeletion(raw, latest, visit) {
+  async function confirmRecentDeletion(entry, raw, visit) {
     const dialog = $('#forgetDialog');
-    const warning = native && latest.design.filePath ? 'O ficheiro vai para a Reciclagem.' : 'Esta ação não pode ser anulada.';
-    $('#forgetMessage').textContent = `Apagar «${latest.name}»? ${warning}`;
+    const warning = native
+      ? 'Se o ficheiro original estiver disponível, vai para a Reciclagem.'
+      : 'Esta ação não pode ser anulada.';
+    $('#forgetMessage').textContent = `Apagar «${entry.name}»? ${warning}`;
     dialog.returnValue = 'cancel';
     const closed = new Promise(resolve => dialog.addEventListener('close', resolve, { once: true }));
     dialog.showModal();
@@ -2696,11 +2700,11 @@
     const home = $('#home');
     home.inert = true;
     try {
-      if (!(await deleteRecentDesign(raw, latest, latest.design.savedAt))) {
+      if (!(await deleteRecentDesign(entry, raw))) {
         toast('Não foi possível apagar o projeto');
         return;
       }
-      if (doc?.projectId === latest.id) doc = null;
+      if (doc?.projectId === entry.id) doc = null;
       await loadRecentDesigns(visit);
     } finally { home.inert = false; }
     if (visit === homeVisit && !$('#home').classList.contains('hidden')) {

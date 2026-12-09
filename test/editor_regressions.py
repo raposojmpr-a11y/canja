@@ -230,6 +230,7 @@ class EditorRegressions(unittest.TestCase):
         cards = recent.locator("button.preset")
         expect(recent.locator("h2")).to_have_text("Aberto recentemente")
         expect(cards).to_have_text(["Design 7", "Design 6", "Design 5", "Design 4", "Design 3"])
+        expect(recent.locator(".recent-remove:visible")).to_have_count(5)
         self.assertEqual(len({card.bounding_box()["y"] for card in cards.all()}), 1)
         if screenshot := os.environ.get("CANJA_RECENT_SCREENSHOT"):
             self.page.screenshot(path=screenshot, animations="disabled")
@@ -244,6 +245,22 @@ class EditorRegressions(unittest.TestCase):
         recent.get_by_role("button", name="Apagar Design 4").click()
         self.page.locator("#forgetDialog").get_by_role("button", name="Apagar").click()
         expect(cards).to_have_text(["Design 7", "Design 6", "Design 5", "Design 3", "Design 2"])
+
+        cards.first.click()
+        self.design_name_is("Design 7")
+        self.page.locator("#btnHome").click()
+        self.page.locator('#homeNav [data-view="projects"]').click()
+        expect(recent.locator(".recent-remove:visible")).to_have_count(5)
+        recent.get_by_role("button", name="Apagar Design 2").click()
+        forget = self.page.locator("#forgetDialog")
+        expect(forget.locator("#forgetMessage")).to_contain_text("«Design 2»")
+        forget.get_by_role("button", name="Apagar").click()
+        expect(cards).to_have_text(["Design 7", "Design 6", "Design 5", "Design 3", "Design 1"])
+        expect(recent.locator(".recent-remove:visible")).to_have_count(5)
+        self.assertEqual(self.page.evaluate("JSON.parse(localStorage.getItem('jrstudio-autosave')).name"), "Design 7")
+        self.page.locator("#btnOpenHistory").click()
+        expect(self.page.locator("#homeHistoryGroups button").first).to_be_visible()
+        expect(self.page.locator("#homeHistoryGroups").get_by_text("Design 2", exact=True)).to_have_count(0)
 
     def test_desktop_save_cancel_keeps_design_and_legacy_requests_canja(self):
         self.page.add_init_script(NATIVE)

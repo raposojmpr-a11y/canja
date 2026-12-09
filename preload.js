@@ -11,7 +11,7 @@ contextBridge.exposeInMainWorld('native', {
   autosaveWrite: data => ipcRenderer.invoke('autosave-write', data),
   autosaveRead: () => ipcRenderer.invoke('autosave-read'),
   autosaveClear: () => ipcRenderer.invoke('autosave-clear'),
-  trashDesign: savedAt => ipcRenderer.invoke('trash-design', savedAt),
+  trashDesign: (id, savedAt, fromAutosave) => ipcRenderer.invoke('trash-design', id, savedAt, fromAutosave),
   historySave: data => ipcRenderer.invoke('project-history-save', data),
   historyList: () => ipcRenderer.invoke('project-history-list'),
   historyOpen: id => ipcRenderer.invoke('project-history-open', id),

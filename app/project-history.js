@@ -81,10 +81,16 @@
       },
       list: () => transaction('projects', 'readonly', tx => tx.objectStore('projects').getAll()),
       read: id => transaction('designs', 'readonly', tx => tx.objectStore('designs').get(id)),
-      remove: id => transaction(['projects', 'designs'], 'readwrite', tx => {
-        tx.objectStore('projects').delete(id);
-        tx.objectStore('designs').delete(id);
-      })
+      remove: (id, savedAt) => transaction(['projects', 'designs'], 'readwrite', tx => {
+        const projects = tx.objectStore('projects');
+        const existing = projects.get(id);
+        existing.onsuccess = () => {
+          if (existing.result && existing.result.savedAt !== savedAt) return;
+          projects.delete(id);
+          tx.objectStore('designs').delete(id);
+        };
+        return existing;
+      }).then(entry => !entry || entry.savedAt === savedAt)
     };
   }
 
