@@ -10,6 +10,8 @@ O nome soa a «Canva», a ferramenta que inspirou a aplicação, e é também a 
 - Interface do editor: barra lateral (Design, Elementos, Texto, Carregar, Fotos, Desenhar, Fundo, Camadas), barra contextual, barra flutuante sobre a seleção e menu do botão direito
 - 16 tamanhos prontos + tamanho personalizado em **mm ou px**, com as **Normas** de papel (ISO A/B, ANSI, ARCH); 13 modelos que se adaptam ao tamanho
 - Réguas em mm e tamanho real na barra de baixo nos designs em mm
+- **Folha** (no editor, ou Ctrl+Shift+P): muda o tamanho, a unidade e a norma do design a meio do trabalho, como as propriedades do documento no Inkscape; mantém o tamanho real do conteúdo ou ajusta-o à nova folha
+- PDF e DXF podem sair numa norma diferente da folha (o design é encaixado ao centro)
 - Páginas empilhadas com título, mover, duplicar, eliminar; grelha de páginas; modo Apresentar
 - Texto com 30 fontes Google incluídas (offline) + fontes do Windows, efeitos (sombra, elevar, contorno, oco, néon, fundo, falha, eco) e texto curvo
 - Formas, linhas, ~6 900 ícones Tabler pesquisáveis (também em português), emojis e molduras de imagem

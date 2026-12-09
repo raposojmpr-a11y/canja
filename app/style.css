@@ -308,3 +308,5 @@ kbd{margin-left:auto;font:11px var(--font);color:var(--muted)}
 .norm-groups button{height:30px;padding:0 12px;border:1px solid var(--line2);border-radius:999px;background:#fff;font-size:12px;font-weight:600}
 .norm-groups button.on{background:var(--accent);border-color:var(--accent);color:#fff}
 .norms-grid{margin-bottom:12px}
+.sheet-box{width:600px}
+.size-panel.embedded{border:0;padding:0;margin:12px 0 8px;max-width:none}

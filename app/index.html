@@ -34,27 +34,7 @@
     <div id="presetGrid" class="preset-grid"></div>
     <div class="size-panel" id="sizePanel">
       <div class="size-head"><i data-ic="resize"></i><span class="strong">Tamanho personalizado</span></div>
-      <div class="unit-toggle" id="unitToggle" role="group" aria-label="Unidade">
-        <button data-u="mm" class="on">Milímetros (mm)</button>
-        <button data-u="px">Píxeis (px)</button>
-      </div>
-      <div class="size-row">
-        <label>Largura<input type="number" id="customW" value="594" step="any" aria-label="Largura"></label>
-        <span class="times">×</span>
-        <label>Altura<input type="number" id="customH" value="841" step="any" aria-label="Altura"></label>
-        <button class="sq" id="btnRotate" title="Rodar (trocar largura e altura)" aria-label="Rodar"><i data-ic="rotate-clockwise"></i></button>
-        <label class="dpi-field" id="dpiField">Resolução
-          <select id="customDpi"><option value="72">72 dpi</option><option value="150" selected>150 dpi</option><option value="300">300 dpi</option></select>
-        </label>
-      </div>
-      <div class="size-err" id="sizeErr" role="alert"></div>
-      <div class="size-info">
-        <div class="size-thumb"><div id="sizeThumb"></div></div>
-        <div><div id="sizeInfo1" class="strong"></div><div id="sizeInfo2" class="muted small"></div><div id="sizeInfo3" class="muted small"></div></div>
-      </div>
-      <div class="norms-title"><i data-ic="file"></i>Normas</div>
-      <div class="norm-groups" id="normGroups" role="tablist" aria-label="Normas"></div>
-      <div class="norms-grid" id="normsGrid"></div>
+      <div id="sizePanelBody"></div>
       <button class="btn primary wide" id="btnCustom">Criar design novo</button>
     </div>
   </div>
@@ -71,12 +51,12 @@
         <button data-act="save"><i data-ic="device-floppy"></i>Guardar <kbd>Ctrl+S</kbd></button>
         <button data-act="saveas"><i data-ic="device-floppy"></i>Guardar como… <kbd>Ctrl+Shift+S</kbd></button>
         <hr>
-        <button data-act="resize"><i data-ic="resize"></i>Redimensionar</button>
+        <button data-act="resize"><i data-ic="resize"></i>Configurar folha… <kbd>Ctrl+Shift+P</kbd></button>
         <button data-act="present"><i data-ic="presentation"></i>Apresentar</button>
         <button data-act="shortcuts"><i data-ic="info-circle"></i>Atalhos de teclado</button>
       </div>
     </div>
-    <button class="tb-btn" id="btnResize"><i data-ic="resize"></i>Redimensionar</button>
+    <button class="tb-btn" id="btnResize" title="Tamanho, unidades e normas da folha"><i data-ic="resize"></i>Folha</button>
     <span class="tb-sep"></span>
     <button class="tb-icon" id="btnUndo" title="Desfazer (Ctrl+Z)"><i data-ic="arrow-back-up"></i></button>
     <button class="tb-icon" id="btnRedo" title="Refazer (Ctrl+Y)"><i data-ic="arrow-forward-up"></i></button>
@@ -96,6 +76,9 @@
             <option value="png">PNG — imagem de alta qualidade</option>
             <option value="svg">SVG — vetorial em mm</option>
           </select>
+        </label>
+        <label class="field" data-for="dxf pdf">Tamanho de saída
+          <select id="exportFit"></select>
         </label>
         <label class="field" data-for="jpg png">Tamanho <span class="range-val" id="exportScaleVal">1×</span>
           <input type="range" id="exportScale" min="0.5" max="4" step="0.5" value="1">
@@ -312,17 +295,15 @@
 </div>
 
 <div class="modal hidden" id="resizeModal">
-  <div class="modal-box">
-    <h3>Redimensionar design</h3>
-    <div id="resizePresets" class="resize-list"></div>
-    <div class="custom-size">
-      <input type="number" id="resizeW" min="50" max="8000"> ×
-      <input type="number" id="resizeH" min="50" max="8000"> px
-    </div>
-    <label class="check"><input type="checkbox" id="resizeScale" checked> Ajustar o conteúdo ao novo tamanho</label>
+  <div class="modal-box sheet-box">
+    <div class="sidepop-head"><h3>Configurar folha</h3><button class="sq" data-close="resizeModal" aria-label="Fechar"><i data-ic="x"></i></button></div>
+    <div class="muted small" id="sheetNow"></div>
+    <div class="size-panel embedded" id="sheetPanel"></div>
+    <label class="check"><input type="checkbox" id="resizeScale"> Ajustar o conteúdo à nova folha</label>
+    <div class="muted small">Sem esta opção, o conteúdo mantém o tamanho real e a posição a partir do canto superior esquerdo.</div>
     <div class="modal-actions">
       <button class="btn" id="resizeCancel">Cancelar</button>
-      <button class="btn primary" id="resizeOk">Redimensionar</button>
+      <button class="btn primary" id="resizeOk">Aplicar</button>
     </div>
   </div>
 </div>
