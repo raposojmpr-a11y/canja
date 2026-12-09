@@ -227,10 +227,11 @@
   const printPreset = p => p && ['Impressão', 'Documentos'].includes(p.cat);
   const presetDpi = (width, height) => D.presets.some(p => printPreset(p) &&
     ((p.w === width && p.h === height) || (p.h === width && p.w === height))) ? 300 : 96;
-  function newDoc(w, h, name, dpi = 96, size = null) {
+  function newDoc(w, h, name, dpi = 96, size = null, initialPage = null) {
     doc = { name: name || 'Design sem título', width: Math.round(w), height: Math.round(h), dpi, pages: [blankPage()], uploads: [], filePath: null,
       unit: size && size.unit === 'mm' ? 'mm' : 'px', mm: size && size.unit === 'mm' ? { w: size.mmW, h: size.mmH } : null };
     doc.pages[0].size = curSize();
+    doc.pages[0].json = initialPage;
     cur = 0;
     openEditor();
   }
@@ -829,9 +830,9 @@
   }
 
   // ---------- modelos ----------
-  function templateJSON(t) {
-    const r = t.build(W(), H());
-    const bg = { type: 'rect', left: 0, top: 0, width: W(), height: H(), fill: r.bg, strokeWidth: 0, selectable: false,
+  function templateJSON(t, width = W(), height = H()) {
+    const r = t.build(width, height);
+    const bg = { type: 'rect', left: 0, top: 0, width, height, fill: r.bg, strokeWidth: 0, selectable: false,
       evented: false, isBg: true, hoverCursor: 'default', originX: 'left', originY: 'top', id: 'bg' };
     return JSON.stringify({ version: fabric.version, objects: [bg, ...r.objects.map(o => Object.assign({ id: uid() }, o))] });
   }
@@ -2434,11 +2435,15 @@
     });
   }
   async function showHome() {
-    const box = $('#continueBox');
-    box.classList.add('hidden');
+    updateRecentDesign(null);
     if (doc) { if (cropCtx) finishCrop(true); flushCommitNow(); savePage(); scheduleAutosave(); }
     hideFloatbar(); closeSidepops(); closePopover();
     $('#editor').classList.add('hidden'); $('#home').classList.remove('hidden');
+    if (homeView !== 'start') {
+      showHomeView('start');
+      $('#homeSearch').value = '';
+      filterHome('');
+    }
     await new Promise(r => setTimeout(r, doc ? 1600 : 0));
     const raw = await readAutosave();
     if ($('#home').classList.contains('hidden')) return;
@@ -2478,15 +2483,69 @@
             return;
           }
           if (doc === previousDoc) doc = null;
-          box.classList.add('hidden');
-          $('#btnOpenHome').focus();
+          updateRecentDesign(false);
+          $(homeView === 'projects' ? '#btnOpenProjects' : '#btnOpenHome').focus();
           toast('Projeto apagado');
         };
-        box.classList.remove('hidden');
-      } catch { box.classList.add('hidden'); }
-    } else box.classList.add('hidden');
+        updateRecentDesign(true);
+      } catch { updateRecentDesign(false); }
+    } else updateRecentDesign(false);
+  }
+  function updateRecentDesign(available) {
+    $('#continueBox').classList.toggle('hidden', !available);
+    $('#homeProjectsEmpty').classList.toggle('hidden', available !== false);
+  }
+
+  let homeView = 'start';
+  function showHomeView(view) {
+    homeView = view;
+    $('#homeWelcome').classList.toggle('hidden', view !== 'start');
+    $('#homeProjects').classList.toggle('hidden', view !== 'start' && view !== 'projects');
+    $('#homeProjectsHead').classList.toggle('hidden', view !== 'projects');
+    $('#homeCreate').classList.toggle('hidden', view !== 'start' && view !== 'create');
+    $('#homeTemplates').classList.toggle('hidden', view !== 'templates');
+    $$('#homeNav [data-view]').forEach(button => {
+      if (button.dataset.view === view) button.setAttribute('aria-current', 'page');
+      else button.removeAttribute('aria-current');
+    });
+    const search = $('#homeSearch');
+    search.placeholder = view === 'templates' ? 'Pesquisar modelos' : 'Que tipo de design queres criar?';
+    search.setAttribute('aria-label', view === 'templates' ? 'Pesquisar modelos' : 'Pesquisar formatos');
+    if (view === 'templates') populateHomeTemplates();
+    $('#homeContent').scrollTop = 0;
+  }
+  function populateHomeTemplates() {
+    const grid = $('#homeTemplateGrid');
+    if (grid.childElementCount) return;
+    const size = { width: 1080, height: 1080 };
+    for (const t of D.templates) {
+      const b = el('button', 'preset home-template', '<div class="shape"><img alt="" decoding="async"></div><b></b>');
+      b.querySelector('b').textContent = t.name;
+      b.dataset.q = norm(t.name + ' ' + (t.tags || ''));
+      b.onclick = () => newDoc(size.width, size.height, t.name, 96, null, templateJSON(t, size.width, size.height));
+      grid.appendChild(b);
+      renderJSONToURL(templateJSON(t, size.width, size.height), 280 / size.width, 'jpeg', 0.85, false, size)
+        .then(url => { b.querySelector('img').src = url; })
+        .catch(error => console.warn('Pré-visualização do modelo', error));
+    }
   }
   function setupHome() {
+    const toggle = $('#btnHomeSidebar'), search = $('#homeSearch');
+    toggle.onclick = () => {
+      const compact = $('#homeSidebar').classList.toggle('compact');
+      const label = compact ? 'Expandir barra lateral' : 'Recolher barra lateral';
+      toggle.setAttribute('aria-expanded', String(!compact));
+      toggle.setAttribute('aria-label', label);
+      toggle.title = label;
+    };
+    $$('#homeNav [data-view]').forEach(button => {
+      button.onclick = () => {
+        showHomeView(button.dataset.view);
+        search.value = '';
+        filterHome('');
+        document.getElementById(button.getAttribute('aria-controls')).querySelector('h1,h2').focus();
+      };
+    });
     const g = $('#presetGrid');
     D.presets.forEach(p => {
       const k = 90 / Math.max(p.w, p.h);
@@ -2498,9 +2557,13 @@
     [...new Set(D.presets.map(p => p.cat))].forEach(c => {
       const b = el('button', '', c); b.onclick = () => { $('#homeSearch').value = c; filterHome(c); }; $('#heroChips').appendChild(b);
     });
-    $('#homeSearch').oninput = e => filterHome(e.target.value);
+    search.oninput = () => {
+      if (homeView === 'projects') showHomeView('create');
+      filterHome(search.value);
+    };
     setupSizePanel();
     $('#btnOpenHome').onclick = openDesign;
+    $('#btnOpenProjects').onclick = openDesign;
   }
   // Painel da folha (mm ou px, rodar, resolução, Normas e Ecrã). Usado no início («Criar design»)
   // e dentro do editor («Configurar folha»), como as propriedades do documento no Inkscape.
@@ -2604,7 +2667,17 @@
       newDoc(r.sz.pxW, r.sz.pxH, r.label === 'Personalizado' ? 'Design personalizado' : 'Design ' + r.label, r.sz.dpi, r.sz);
     };
   }
-  const filterHome = q => { q = norm(q); $$('#presetGrid .preset').forEach(b => b.classList.toggle('hidden', !!q && !b.dataset.q.includes(q))); };
+  function filterHome(query) {
+    const templates = homeView === 'templates';
+    const q = norm(query);
+    let matches = 0;
+    for (const b of $$(templates ? '#homeTemplateGrid .preset' : '#presetGrid .preset')) {
+      const match = b.dataset.q.includes(q);
+      b.classList.toggle('hidden', !match);
+      if (match) matches++;
+    }
+    $(templates ? '#homeTemplatesEmpty' : '#homePresetsEmpty').classList.toggle('hidden', matches > 0);
+  }
 
   $('#btnHome').onclick = showHome;
   $('#btnUndo').onclick = undo;

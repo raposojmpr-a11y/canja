@@ -14,34 +14,60 @@
 <section id="home" class="screen">
   <header class="home-head">
     <div class="brand"><img class="brand-icon" src="assets/canja-icon.png" width="32" height="32" alt=""><span>CANJA</span></div>
-    <div class="home-search"><i data-ic="search"></i><input id="homeSearch" placeholder="Que tipo de design queres criar?"></div>
+    <div class="home-search"><i data-ic="search" aria-hidden="true"></i><input id="homeSearch" aria-label="Pesquisar formatos" placeholder="Que tipo de design queres criar?"></div>
     <button class="btn ghost-dark" id="btnOpenHome"><i data-ic="folder-open"></i>Abrir ficheiro</button>
   </header>
-  <div class="home-body">
-    <div class="hero">
-      <h1>O que vais criar hoje?</h1>
-      <div class="hero-chips" id="heroChips"></div>
-    </div>
-    <div id="continueBox" class="continue hidden" style="position:relative">
-      <img id="continueThumb" alt="">
-      <div>
-        <div class="muted small">Último design</div>
-        <div id="continueName" class="strong"></div>
-        <button class="btn primary" id="btnContinue">Continuar a editar</button>
+  <div class="home-layout">
+    <aside class="home-sidebar" id="homeSidebar">
+      <button type="button" class="home-nav-toggle sq" id="btnHomeSidebar" aria-controls="homeNav" aria-expanded="true" aria-label="Recolher barra lateral" title="Recolher barra lateral"><i data-ic="chevron-left" aria-hidden="true"></i></button>
+      <nav class="home-nav" id="homeNav" aria-label="Navegação da CANJA">
+        <button type="button" class="home-nav-create" data-view="create" aria-controls="homeCreate" aria-label="Criar" title="Criar"><i data-ic="plus" aria-hidden="true"></i><span>Criar</span></button>
+        <button type="button" data-view="start" aria-controls="homeWelcome" aria-current="page" aria-label="Início" title="Início"><i data-ic="home" aria-hidden="true"></i><span>Início</span></button>
+        <button type="button" data-view="projects" aria-controls="homeProjects" aria-label="Projetos" title="Projetos"><i data-ic="folder-open" aria-hidden="true"></i><span>Projetos</span></button>
+        <button type="button" data-view="templates" aria-controls="homeTemplates" aria-label="Modelos" title="Modelos"><i data-ic="layout-grid" aria-hidden="true"></i><span>Modelos</span></button>
+      </nav>
+    </aside>
+    <main class="home-body" id="homeContent">
+      <div class="hero" id="homeWelcome">
+        <h1 tabindex="-1">O que vais criar hoje?</h1>
+        <div class="hero-chips" id="heroChips"></div>
       </div>
-      <button type="button" class="continue-x" id="btnForget" style="position:absolute;top:8px;right:8px" title="Apagar projeto" aria-label="Apagar projeto"><i data-ic="x" aria-hidden="true"></i></button>
-      <div class="continue-ask hidden" id="forgetAsk" role="group" aria-labelledby="forgetMessage">
-        <span id="forgetMessage"></span>
-        <button type="button" class="btn" id="forgetNo">Cancelar</button><button type="button" class="btn danger" id="forgetYes">Apagar</button>
-      </div>
-    </div>
-    <h2>Criar um design</h2>
-    <div id="presetGrid" class="preset-grid"></div>
-    <div class="size-panel" id="sizePanel">
-      <div class="size-head"><i data-ic="resize"></i><span class="strong">Tamanho personalizado</span></div>
-      <div id="sizePanelBody"></div>
-      <button class="btn primary wide" id="btnCustom">Criar design novo</button>
-    </div>
+      <section id="homeProjects" aria-label="Projetos">
+        <div class="home-section-head hidden" id="homeProjectsHead">
+          <h2 tabindex="-1">Projetos</h2>
+          <button type="button" class="btn" id="btnOpenProjects"><i data-ic="folder-open" aria-hidden="true"></i>Abrir ficheiro</button>
+        </div>
+        <p class="home-empty hidden" id="homeProjectsEmpty" role="status">Ainda não há projetos recentes.</p>
+        <div id="continueBox" class="continue hidden" style="position:relative">
+          <img id="continueThumb" alt="">
+          <div>
+            <div class="muted small">Último design</div>
+            <div id="continueName" class="strong"></div>
+            <button class="btn primary" id="btnContinue">Continuar a editar</button>
+          </div>
+          <button type="button" class="continue-x" id="btnForget" style="position:absolute;top:8px;right:8px" title="Apagar projeto" aria-label="Apagar projeto"><i data-ic="x" aria-hidden="true"></i></button>
+          <div class="continue-ask hidden" id="forgetAsk" role="group" aria-labelledby="forgetMessage">
+            <span id="forgetMessage"></span>
+            <button type="button" class="btn" id="forgetNo">Cancelar</button><button type="button" class="btn danger" id="forgetYes">Apagar</button>
+          </div>
+        </div>
+      </section>
+      <section id="homeCreate" aria-labelledby="homeCreateTitle">
+        <h2 id="homeCreateTitle" tabindex="-1">Criar um design</h2>
+        <div id="presetGrid" class="preset-grid"></div>
+        <p class="home-empty hidden" id="homePresetsEmpty" role="status">Não foram encontrados formatos.</p>
+        <div class="size-panel" id="sizePanel">
+          <div class="size-head"><i data-ic="resize"></i><span class="strong">Tamanho personalizado</span></div>
+          <div id="sizePanelBody"></div>
+          <button class="btn primary wide" id="btnCustom">Criar design novo</button>
+        </div>
+      </section>
+      <section class="hidden" id="homeTemplates" aria-labelledby="homeTemplatesTitle">
+        <h2 id="homeTemplatesTitle" tabindex="-1">Modelos</h2>
+        <div id="homeTemplateGrid" class="preset-grid"></div>
+        <p class="home-empty hidden" id="homeTemplatesEmpty" role="status">Não foram encontrados modelos.</p>
+      </section>
+    </main>
   </div>
 </section>
 

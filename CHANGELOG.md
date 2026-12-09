@@ -10,6 +10,10 @@ Alterações do CANJA (antes JR Studio). Datas no formato AAAA-MM-DD.
   - Aparecem como guias tracejadas no ecrã, com a medianiz sombreada. Não são impressas nem exportadas.
   - Aplicam-se a esta página ou a todas, ficam gravadas no ficheiro `.canja`, e as páginas novas ou duplicadas herdam-nas.
 - **Apagar o último design do início:** botão ✕ no canto superior direito do cartão «Último design», com confirmação. O ficheiro guardado vai para a Reciclagem na app, e a gravação automática é apagada na app e na web.
+- **Barra lateral no início:** acessos a **Criar**, **Início**, **Projetos** e **Modelos**. A barra pode ser recolhida, o último design pode ser retomado em Projetos e os modelos com pré-visualização abrem como novos designs editáveis.
+
+### Corrigido
+- O botão ✕ de apagar o último design fica branco em repouso e fica vermelho ao passar o rato.
 
 ## [1.2.0] — 2026-12-09
 
