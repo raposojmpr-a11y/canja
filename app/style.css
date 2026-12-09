@@ -310,9 +310,12 @@ kbd{margin-left:auto;font:11px var(--font);color:var(--muted)}
 .norms-grid{margin-bottom:12px}
 .sheet-box{width:600px}
 .size-panel.embedded{border:0;padding:0;margin:12px 0 8px;max-width:none}
-.sp-label{font-size:12px;color:var(--muted);margin:2px 0 4px}
-.orient-toggle{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:12px}
-.orient-toggle button{display:flex;align-items:center;justify-content:center;gap:10px;height:44px;border:1px solid var(--line2);border-radius:8px;background:#fff;font-weight:600;font-size:14px}
-.orient-toggle button.on{background:var(--accent);border-color:var(--accent);color:#fff}
+.seg-field{display:flex;flex-direction:column;gap:3px}
+.seg-label{font-size:12px;color:var(--muted);display:flex;align-items:center;gap:4px}
+.seg-label i svg{width:13px;height:13px}
+.seg{display:inline-flex;gap:4px;background:#eceef2;border-radius:10px;padding:4px}
+.seg button{width:38px;height:30px;border:0;border-radius:7px;background:transparent;display:grid;place-items:center;color:#4a5160}
+.seg button:hover{background:#dfe2e8}
+.seg button.on{background:var(--accent);color:#fff}
 .o-ic{display:inline-block;border:2px solid currentColor;border-radius:2px}
-.o-portrait{width:14px;height:20px}.o-landscape{width:20px;height:14px}
+.o-portrait{width:12px;height:17px}.o-landscape{width:17px;height:12px}

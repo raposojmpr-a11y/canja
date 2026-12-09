@@ -2206,14 +2206,14 @@
   function sizePanel(root, { unit: u0 = 'mm', w: w0 = 594, h: h0 = 841, dpi: d0 = 150, name: n0 = 'A1' } = {}) {
     root.innerHTML = `
       <div class="unit-toggle" role="group" aria-label="Unidade"><button data-u="mm">Milímetros (mm)</button><button data-u="px">Píxeis (px)</button></div>
-      <div class="sp-label">Orientação</div>
-      <div class="orient-toggle" role="group" aria-label="Orientação">
-        <button data-o="portrait" title="Ao alto (retrato)"><span class="o-ic o-portrait"></span>Ao alto (retrato)</button>
-        <button data-o="landscape" title="Horizontal (paisagem)"><span class="o-ic o-landscape"></span>Horizontal (paisagem)</button>
-      </div>
       <div class="size-row">
         <label>Largura<input type="number" class="sp-w" step="any"></label><span class="times">×</span>
         <label>Altura<input type="number" class="sp-h" step="any"></label>
+        <div class="seg-field"><span class="seg-label">Orientação <i data-ic="info-circle" title="Ao alto (retrato) ou horizontal (paisagem). Troca a largura com a altura."></i></span>
+          <div class="seg orient-toggle" role="group" aria-label="Orientação">
+            <button data-o="portrait" title="Ao alto (retrato)" aria-label="Ao alto (retrato)"><span class="o-ic o-portrait"></span></button>
+            <button data-o="landscape" title="Horizontal (paisagem)" aria-label="Horizontal (paisagem)"><span class="o-ic o-landscape"></span></button>
+          </div></div>
         <label class="sp-dpi-field">Resolução<select class="sp-dpi"><option value="72">72 dpi</option><option value="150">150 dpi</option><option value="300">300 dpi</option></select></label>
       </div>
       <div class="size-err" role="alert"></div>
