@@ -595,7 +595,7 @@
   }
   async function importFiles(files, at, target) {
     for (const f of files) {
-      if (/\.(jrstudio|pdf)$/i.test(f.name)) { await openBrowserFile(f); return; }
+      if (/\.(canja|jrstudio|pdf)$/i.test(f.name)) { await openBrowserFile(f); return; }
       if (f.type === 'image/svg+xml' || /\.svg$/i.test(f.name)) { addSVGFile(await f.text(), at); continue; }
       if (!f.type.startsWith('image/')) continue;
       const url = await downscale(await readFile(f));
@@ -1620,8 +1620,8 @@
     if (cropCtx) finishCrop(true);
     const data = serialize();
     const r = native
-      ? await native.save({ defaultName: safeName(doc.name) + '.jrstudio', filters: [{ name: 'Design CANJA', extensions: ['jrstudio'] }], data, filePath: saveAs ? null : doc.filePath })
-      : await saveOut({ name: safeName(doc.name) + '.jrstudio', data, mime: 'application/json' });
+      ? await native.save({ defaultName: safeName(doc.name) + '.canja', filters: [{ name: 'Design CANJA', extensions: ['canja'] }], data, filePath: saveAs ? null : doc.filePath })
+      : await saveOut({ name: safeName(doc.name) + '.canja', data, mime: 'application/json' });
     if (r) { if (native) doc.filePath = r; $('#saveState').textContent = 'Guardado'; toast('Design guardado'); }
   }
   function openFromText(text, filePath) {
@@ -1732,7 +1732,7 @@
     }
     const input = document.createElement('input');
     input.type = 'file';
-    input.accept = '.jrstudio,.json,.pdf,.svg';
+    input.accept = '.canja,.jrstudio,.json,.pdf,.svg';
     input.onchange = () => { if (input.files[0]) openBrowserFile(input.files[0]); };
     input.click();
   }
@@ -1985,7 +1985,7 @@
   document.addEventListener('drop', e => {
     e.preventDefault();
     if (!$('#home').classList.contains('hidden')) {
-      const file = [...e.dataTransfer.files].find(f => /\.(jrstudio|json|pdf|svg)$/i.test(f.name));
+      const file = [...e.dataTransfer.files].find(f => /\.(canja|jrstudio|json|pdf|svg)$/i.test(f.name));
       if (file) openBrowserFile(file);
     }
   });

@@ -1,4 +1,4 @@
-/* Dados estáticos do JR Studio: tamanhos, fontes, cores, modelos, formas, emojis. */
+/* Dados estáticos do CANJA: tamanhos, fontes, cores, modelos, formas, emojis. */
 (function () {
   const grad = (c1, c2, dir = 'diag', c3) => {
     const coords = dir === 'h' ? { x1: 0, y1: 0, x2: 1, y2: 0 }

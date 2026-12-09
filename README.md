@@ -2,6 +2,10 @@
 
 Editor de design offline, para Windows (x86, x64 e ARM64). Construído com Electron + Fabric.js.
 
+## Porquê CANJA?
+
+O nome soa a «Canva», a ferramenta que inspirou a aplicação, e é também a canja, a sopa portuguesa de sempre: simples, caseira e reconfortante. É isso que o CANJA quer ser — um editor de design descomplicado, que funciona no teu computador, sem conta nem internet.
+
 ## Funcionalidades
 - Interface do editor: barra lateral (Design, Elementos, Texto, Carregar, Fotos, Desenhar, Fundo, Camadas), barra contextual, barra flutuante sobre a seleção e menu do botão direito
 - 16 tamanhos prontos + personalizado; 13 modelos que se adaptam ao tamanho
@@ -13,7 +17,7 @@ Editor de design offline, para Windows (x86, x64 e ARM64). Construído com Elect
 - Guias inteligentes entre objetos, alinhar/distribuir, posição exata, transparência, bloquear, agrupar, copiar/colar estilo
 - Desenho livre (caneta e marcador)
 - Desfazer/refazer, atalhos, gravação automática
-- Exportar PNG (fundo transparente opcional), JPG, SVG e PDF multipágina, em 0,5× a 4×; ficheiros `.jrstudio`
+- Exportar PNG (fundo transparente opcional), JPG, SVG e PDF multipágina, em 0,5× a 4×; ficheiros `.canja` (os antigos `.jrstudio` continuam a abrir)
 
 ## Instalar ou usar sem instalação
 

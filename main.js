@@ -27,7 +27,7 @@ function httpsURL(value) {
 }
 
 function fileFromArgv(argv) {
-  return argv.slice(1).find(a => /\.jrstudio$/i.test(a) && fs.existsSync(a)) || null;
+  return argv.slice(1).find(a => /\.(canja|jrstudio)$/i.test(a) && fs.existsSync(a)) || null;
 }
 
 const portableDir = process.env.PORTABLE_EXECUTABLE_DIR;
@@ -101,7 +101,7 @@ ipcMain.handle('get-pending-open', () => {
 });
 
 function readOfferedDesign(file) {
-  if (!offeredDesigns.delete(file) || !/\.jrstudio$/i.test(file)) throw new Error('Ficheiro não autorizado');
+  if (!offeredDesigns.delete(file) || !/\.(canja|jrstudio)$/i.test(file)) throw new Error('Ficheiro não autorizado');
   return readDesign(file);
 }
 ipcMain.handle('read-path', (_e, file) => readOfferedDesign(file));
@@ -152,8 +152,8 @@ ipcMain.handle('open-dialog', async () => {
   const r = await dialog.showOpenDialog(win, {
     properties: ['openFile'],
     filters: [
-      { name: 'Design, PDF ou SVG', extensions: ['jrstudio', 'json', 'pdf', 'svg'] },
-      { name: 'Design CANJA', extensions: ['jrstudio', 'json'] },
+      { name: 'Design, PDF ou SVG', extensions: ['canja', 'jrstudio', 'json', 'pdf', 'svg'] },
+      { name: 'Design CANJA', extensions: ['canja', 'jrstudio', 'json'] },
       { name: 'Documento PDF', extensions: ['pdf'] },
       { name: 'Gráfico SVG', extensions: ['svg'] }
     ]
@@ -162,7 +162,7 @@ ipcMain.handle('open-dialog', async () => {
   const file = path.resolve(r.filePaths[0]);
   if (/\.pdf$/i.test(file)) return { path: file, data: Uint8Array.from(fs.readFileSync(file)) };
   if (/\.svg$/i.test(file)) return { path: file, data: fs.readFileSync(file, 'utf8') };
-  if (!/\.(jrstudio|json)$/i.test(file)) throw new Error('Ficheiro não suportado');
+  if (!/\.(canja|jrstudio|json)$/i.test(file)) throw new Error('Ficheiro não suportado');
   return readDesign(file);
 });
 
