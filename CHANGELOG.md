@@ -15,6 +15,9 @@ Alterações do CANJA (antes JR Studio). Datas no formato AAAA-MM-DD.
 - **Ligar IA na aplicação instalada:** inicia um servidor MCP local e abre a instalação da ligação no VS Code ou no Cursor. Inclui configuração para Claude Code, Codex e outros clientes MCP por HTTP. A IA pode ler, criar, editar, gravar e exportar designs e gerir páginas, modelos e elementos.
 
 ### Corrigido
+- Ao abrir ou criar outro design com alterações por guardar, a CANJA pergunta se queres guardar, continuar sem guardar ou cancelar.
+- Os ficheiros legados `.jrstudio` abrem para edição. Ao guardar, a CANJA cria um ficheiro `.canja` e preserva o original.
+- Desfazer e refazer mantêm o histórico de cada página ao navegar e reordenar páginas.
 - O botão ✕ de apagar o último design fica branco em repouso e fica vermelho ao passar o rato.
 
 ## [1.2.0] — 2026-12-09

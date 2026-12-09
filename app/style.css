@@ -62,8 +62,11 @@ kbd{margin-left:auto;font:11px var(--font);color:var(--muted)}
 .home-sidebar.compact .home-nav-toggle i{transform:rotate(180deg)}
 .home-sidebar.compact .home-nav button{justify-content:center;padding:0 3px 0 0}
 .home-sidebar.compact .home-nav span{display:none}
-.ai-dialog{width:min(440px,calc(100% - 24px));padding:20px;border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow);color:var(--fg)}
-.ai-dialog::backdrop{background:rgba(31,27,53,.42)}
+.ai-dialog,.unsaved-dialog{width:min(440px,calc(100% - 24px));padding:20px;border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow);color:var(--fg)}
+.ai-dialog::backdrop,.unsaved-dialog::backdrop{background:rgba(31,27,53,.42)}
+.unsaved-dialog{width:min(520px,calc(100% - 24px))}
+.unsaved-dialog h2{margin:0;font-size:20px}
+.unsaved-dialog .modal-actions{flex-wrap:wrap}
 .ai-heading{display:flex;align-items:center;justify-content:space-between;gap:12px}
 .ai-heading h2{margin:0;font-size:20px}
 .ai-clients{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px}

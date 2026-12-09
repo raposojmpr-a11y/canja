@@ -410,6 +410,16 @@
 
 <div id="toast" class="toast hidden"></div>
 
+<dialog id="unsavedDialog" class="unsaved-dialog" aria-labelledby="unsavedTitle" aria-describedby="unsavedMessage">
+  <h2 id="unsavedTitle">Alterações por guardar</h2>
+  <p id="unsavedMessage"></p>
+  <form method="dialog" class="modal-actions">
+    <button class="btn" value="cancel" autofocus>Cancelar</button>
+    <button class="btn" value="continue">Continuar sem guardar</button>
+    <button class="btn primary" value="save">Guardar e continuar</button>
+  </form>
+</dialog>
+
 <dialog id="aiDialog" class="ai-dialog" aria-labelledby="aiTitle">
   <div class="ai-heading">
     <h2 id="aiTitle">Ligar IA</h2>

@@ -85,7 +85,8 @@
   let loading = false, suspend = 0;
   let loadQueue = Promise.resolve(), loadSequence = 0;
   let state = null;
-  let undoStack = [], redoStack = [];
+  const pageHistories = new WeakMap();
+  let confirmingReplacement = false;
   let clipboard = null, styleClip = null;
   let commitTimer = null, autosaveTimer = null, thumbTimer = null, previewTimer = null;
   let previewSequence = 0;
@@ -229,14 +230,16 @@
   const printPreset = p => p && ['Impressão', 'Documentos'].includes(p.cat);
   const presetDpi = (width, height) => D.presets.some(p => printPreset(p) &&
     ((p.w === width && p.h === height) || (p.h === width && p.w === height))) ? 300 : 96;
-  function newDoc(w, h, name, dpi = 96, size = null, initialPage = null) {
+  async function newDoc(w, h, name, dpi = 96, size = null, initialPage = null) {
+    const previous = doc;
+    if (!(await confirmReplacement()) || doc !== previous) return;
     preservePreviousDesign();
     doc = { projectId: projectHistory.newProjectId(), name: name || 'Design sem título', width: Math.round(w), height: Math.round(h), dpi, pages: [blankPage()], uploads: [], filePath: null,
       unit: size && size.unit === 'mm' ? 'mm' : 'px', mm: size && size.unit === 'mm' ? { w: size.mmW, h: size.mmH } : null };
     doc.pages[0].size = curSize();
     doc.pages[0].json = initialPage;
     cur = 0;
-    return openEditor();
+    return openEditor(false, Boolean(initialPage));
   }
   const blankPage = () => ({ json: null, thumb: null, title: '', preview: null, previewZoom: 0 });
 
@@ -294,6 +297,18 @@
   function savePage() { if (doc) doc.pages[cur].json = state; }
 
   // ---------- histórico ----------
+  function pageHistory(page = doc.pages[cur]) {
+    if (!pageHistories.has(page)) pageHistories.set(page, { undo: [], redo: [] });
+    return pageHistories.get(page);
+  }
+
+  function rememberState() {
+    const history = pageHistory();
+    if (state) history.undo.push(state);
+    if (history.undo.length > 120) history.undo.shift();
+    history.redo.length = 0;
+  }
+
   function commit() {
     if (loading || suspend) return;
     clearTimeout(commitTimer);
@@ -304,31 +319,41 @@
     if (loading || suspend || !doc) return;
     const snap = snapshot();
     if (snap === state) return;
-    if (state) undoStack.push(state);
-    if (undoStack.length > 120) undoStack.shift();
-    redoStack = [];
+    rememberState();
     state = snap;
     savePage();
+    designChanged();
     afterChange();
   }
   function flushCommitNow() { if (commitTimer) { clearTimeout(commitTimer); flushCommit(); } }
   function afterChange() {
-    updateUndoButtons(); refreshLayers(); updateCtx(); scheduleThumb(); scheduleAutosave();
-    $('#saveState').textContent = doc.filePath ? 'Alterações por guardar' : 'Guardado automaticamente';
+    updateUndoButtons(); refreshLayers(); updateCtx(); scheduleThumb();
   }
   function undo() {
     if (cropCtx) return;
     flushCommitNow();
-    if (!undoStack.length) return;
-    redoStack.push(state);
-    loadJSON(undoStack.pop(), () => { savePage(); afterChange(); });
+    const history = pageHistory();
+    if (!history.undo.length) return;
+    history.redo.push(state);
+    const loaded = loadJSON(history.undo.pop(), () => { savePage(); afterChange(); });
+    designChanged();
+    return loaded;
   }
   function redo() {
-    if (!redoStack.length || cropCtx) return;
-    undoStack.push(state);
-    loadJSON(redoStack.pop(), () => { savePage(); afterChange(); });
+    if (cropCtx) return;
+    flushCommitNow();
+    const history = pageHistory();
+    if (!history.redo.length) return;
+    history.undo.push(state);
+    const loaded = loadJSON(history.redo.pop(), () => { savePage(); afterChange(); });
+    designChanged();
+    return loaded;
   }
-  function updateUndoButtons() { $('#btnUndo').disabled = !undoStack.length; $('#btnRedo').disabled = !redoStack.length; }
+  function updateUndoButtons() {
+    const history = pageHistory();
+    $('#btnUndo').disabled = !history.undo.length;
+    $('#btnRedo').disabled = !history.redo.length;
+  }
 
   canvas.on('object:added', commit);
   canvas.on('object:removed', commit);
@@ -354,7 +379,7 @@
           <button data-a="add" title="Adicionar página"><i data-ic="plus"></i></button>
         </div>`;
       const inp = head.querySelector('input'); inp.value = p.title || '';
-      inp.onchange = () => { p.title = inp.value; scheduleAutosave(); };
+      inp.onchange = () => { if (p.title !== inp.value) { p.title = inp.value; designChanged(); } };
       head.querySelectorAll('button').forEach(b => b.onclick = e => { e.stopPropagation(); pageAction(b.dataset.a, i); });
       const surf = el('div', 'page-surface');
       if (i === cur) { surf.style.width = pw + 'px'; surf.style.height = ph + 'px'; }
@@ -473,7 +498,6 @@
     if (cropCtx) finishCrop(false);
     flushCommitNow(); savePage(); capturePreview();
     cur = Math.max(0, Math.min(doc.pages.length - 1, i));
-    undoStack = []; redoStack = [];
     if (applyPageSize(cur)) { tplKey = ''; setZoom(zoom, true); renderTemplateThumbs(); }
     return loadJSON(doc.pages[cur].json, () => {
       savePage(); buildPages(); updateUndoButtons(); refreshLayers(); updateCtx(); scheduleThumb(); updateBgDot();
@@ -482,6 +506,7 @@
     });
   }
   function pageAction(a, i) {
+    if (cropCtx) finishCrop(false);
     flushCommitNow(); savePage(); capturePreview();
     const P = doc.pages;
     if ((a === 'add' || a === 'dup') && i < cur) cur++;
@@ -490,7 +515,6 @@
     else if (a === 'del') {
       if (P.length < 2) { toast('O design precisa de pelo menos uma página'); return; }
       P.splice(i, 1); cur = Math.min(i === cur ? i : cur > i ? cur - 1 : cur, P.length - 1);
-      undoStack = []; redoStack = [];
       if (applyPageSize(cur)) setZoom(zoom, true);
       loadJSON(P[cur].json, () => { buildPages(); updateUndoButtons(); refreshLayers(); });
     } else if (a === 'up' || a === 'down') {
@@ -499,7 +523,7 @@
       if (cur === i) cur = j; else if (cur === j) cur = i;
       buildPages();
     }
-    scheduleAutosave();
+    designChanged();
   }
 
   // ---------- zoom ----------
@@ -858,9 +882,10 @@
   function applyTemplate(t) {
     if (cropCtx) finishCrop(false);
     flushCommitNow();
-    if (state) undoStack.push(state);
-    redoStack = [];
-    return loadJSON(templateJSON(t), () => { savePage(); afterChange(); updateBgDot(); toast('Modelo aplicado — Ctrl+Z para desfazer'); });
+    rememberState();
+    const loaded = loadJSON(templateJSON(t), () => { savePage(); afterChange(); updateBgDot(); toast('Modelo aplicado — Ctrl+Z para desfazer'); });
+    designChanged();
+    return loaded;
   }
   async function renderPage(json, render) {
     await ensureFonts(json);
@@ -1732,15 +1757,59 @@
     };
   }
   function serialize() { return JSON.stringify(designPayload()); }
+  function hasUnsavedChanges(design = doc) {
+    return Boolean(design && design.revision !== design.savedRevision);
+  }
+  function designChanged() {
+    doc.revision++;
+    $('#saveState').textContent = 'Alterações por guardar';
+    scheduleAutosave();
+  }
+  async function confirmReplacement() {
+    if (confirmingReplacement) return false;
+    flushCommitNow();
+    if (!hasUnsavedChanges() && !cropCtx) return true;
+    const previous = doc;
+    const dialog = $('#unsavedDialog');
+    $('#unsavedMessage').textContent = `Queres guardar as alterações a «${previous.name}» antes de continuar?`;
+    confirmingReplacement = true;
+    try {
+      dialog.returnValue = 'cancel';
+      const closed = new Promise(resolve => dialog.addEventListener('close', resolve, { once: true }));
+      dialog.showModal();
+      await closed;
+      if (doc !== previous) return false;
+      if (dialog.returnValue === 'continue') return true;
+      if (dialog.returnValue !== 'save') return false;
+      if (!(await saveDesign(false))) return false;
+      flushCommitNow();
+      return doc === previous && !hasUnsavedChanges();
+    } catch (error) {
+      console.error(error);
+      toast('Não foi possível guardar o design');
+      return false;
+    } finally { confirmingReplacement = false; }
+  }
   async function saveDesign(saveAs) {
-    if (cropCtx) finishCrop(true);
     const saving = doc;
+    await loadQueue;
+    if (doc !== saving) return;
+    if (cropCtx) finishCrop(true);
     const data = serialize();
+    const revision = saving.revision;
     const copyOf = saveAs ? saving.filePath : null;
-    const result = native
-      ? await native.save({ defaultName: safeName(doc.name) + '.canja', filters: [{ name: 'Design CANJA', extensions: ['canja'] }],
-        data, filePath: saveAs ? null : doc.filePath, copyOf, copyId: copyOf ? projectHistory.newProjectId() : null })
-      : await saveOut({ name: safeName(doc.name) + '.canja', data, mime: 'application/json' });
+    const filePath = !saveAs && /\.canja$/i.test(saving.filePath || '') ? saving.filePath : null;
+    let result;
+    try {
+      result = native
+        ? await native.save({ defaultName: safeName(saving.name) + '.canja', filters: [{ name: 'Design CANJA', extensions: ['canja'] }],
+          data, filePath, copyOf, copyId: copyOf ? projectHistory.newProjectId() : null })
+        : await saveOut({ name: safeName(saving.name) + '.canja', data, mime: 'application/json' });
+    } catch (error) {
+      console.error(error);
+      toast('Não foi possível guardar o design. Escolhe um ficheiro .canja.');
+      return;
+    }
     const r = result?.path || result;
     if (r) {
       if (result.projectId) {
@@ -1749,14 +1818,15 @@
       }
       if (native) saving.filePath = r;
       if (doc !== saving) return r;
+      saving.savedRevision = revision;
       await saveAutosave();
       if (doc !== saving) return r;
-      $('#saveState').textContent = 'Guardado';
+      $('#saveState').textContent = hasUnsavedChanges() ? 'Alterações por guardar' : 'Guardado';
       toast('Design guardado');
     }
     return r;
   }
-  function openFromText(text, filePath, historyId) {
+  async function openFromText(text, filePath, historyId) {
     let d;
     try {
       d = JSON.parse(text, (key, value) => ['__proto__', 'constructor', 'prototype'].includes(key) ? undefined : value);
@@ -1767,6 +1837,8 @@
       return;
     }
     const projectId = historyId || projectHistory.projectId(d, filePath);
+    const previous = doc;
+    if (!(await confirmReplacement()) || doc !== previous) return;
     preservePreviousDesign(projectId);
     const importedAssets = new Map();
     const importSource = src => {
@@ -1811,12 +1883,14 @@
     doc.pages[0].thumb = projectHistory.projectSummary(d, filePath).thumb || null;
     cur = 0;
     applyPageSize(0);
-    openEditor(true);
+    return openEditor(true, Boolean(historyId && d.unsavedChanges === true));
   }
   async function openPDF(data, name) {
+    const previous = doc;
     toast('A abrir PDF…', 20000);
     const { width, height, pages } = await window.readPDFPages(data,
       (i, total) => toast(`A importar página ${i} de ${total}…`, 20000), storeAsset);
+    if (doc !== previous || !(await confirmReplacement()) || doc !== previous) return;
     preservePreviousDesign();
     doc = { projectId: projectHistory.newProjectId(), name, width, height, dpi: 96, uploads: [], filePath: null,
       pages: pages.map(page => ({
@@ -1828,11 +1902,12 @@
         }] })
       })) };
     cur = 0;
-    openEditor(true);
+    await openEditor(true, true);
     toast('PDF importado');
   }
 
   async function openSVG(text, name) {
+    const previous = doc;
     const { objects, options } = await svgObjects(text);
     if (!objects?.length) throw new Error('SVG sem elementos');
     const group = new fabric.Group(objects, options);
@@ -1841,12 +1916,13 @@
     const width = Math.max(50, Math.ceil(bounds.width * scale)), height = Math.max(50, Math.ceil(bounds.height * scale));
     group.set({ scaleX: scale, scaleY: scale, name: 'Gráfico SVG' });
     group.setPositionByOrigin(new fabric.Point((width - bounds.width * scale) / 2, (height - bounds.height * scale) / 2), 'left', 'top');
+    if (doc !== previous || !(await confirmReplacement()) || doc !== previous) return;
     preservePreviousDesign();
     doc = { projectId: projectHistory.newProjectId(), name, width, height, dpi: 96, uploads: [], filePath: null, pages: [{
       ...blankPage(), json: JSON.stringify({ objects: [group.toObject(EXTRA)] })
     }] };
     cur = 0;
-    openEditor(true);
+    return openEditor(true, true);
   }
 
   async function openFile(data, filename, filePath = null) {
@@ -1854,7 +1930,7 @@
     try {
       if (/\.pdf$/i.test(filename)) await openPDF(data, name);
       else if (/\.svg$/i.test(filename)) await openSVG(data, name);
-      else openFromText(data, filePath);
+      else await openFromText(data, filePath);
     } catch (error) {
       console.error(error);
       toast('Não foi possível importar o ficheiro: ' + error.message, 5000);
@@ -1897,7 +1973,7 @@
       catch { /* manter a última miniatura disponível */ }
     }
     lastSnapshotAt = Math.max(Date.now(), lastSnapshotAt + 1);
-    return { ...designPayload(), filePath: doc.filePath, thumb, savedAt: lastSnapshotAt };
+    return { ...designPayload(), filePath: doc.filePath, thumb, savedAt: lastSnapshotAt, unsavedChanges: hasUnsavedChanges() };
   }
   function historySave(raw, design) {
     return native ? native.historySave(raw) : webHistory.save(raw, design);
@@ -1907,10 +1983,13 @@
     toast('Não foi possível guardar este design no Histórico');
   }
   function preservePreviousDesign(nextId) {
-    if (!doc || doc.projectId === nextId) return;
+    if (!doc) return;
+    const sameProject = doc.projectId === nextId;
+    if (cropCtx) finishCrop(!sameProject);
+    flushCommitNow();
     clearTimeout(autosaveTimer);
     autosaveTimer = null;
-    if (cropCtx) finishCrop(true);
+    if (sameProject) return;
     try {
       const design = autosaveSnapshot();
       historySave(JSON.stringify(design), design).catch(historyFailure);
@@ -2373,8 +2452,9 @@
       // Ajustar: encaixa o conteúdo na nova folha. Sem ajustar: mantém o tamanho real (mm) e a posição a partir do canto.
       const k = scaleContent ? Math.min(nw / old.width, nh / old.height) : sz.dpi / old.dpi;
       const dx = scaleContent ? (nw - old.width * k) / 2 : 0, dy = scaleContent ? (nh - old.height * k) / 2 : 0;
-      if (p.json) {
-        const j = JSON.parse(p.json);
+      const resizeSnapshot = json => {
+        if (!json) return json;
+        const j = JSON.parse(json);
         j.objects.forEach(o => {
           if (o.isBg) { Object.assign(o, { left: 0, top: 0, width: nw, height: nh, scaleX: 1, scaleY: 1 }); return; }
           if (o.isBgImg) { const kk = Math.max(nw / o.width, nh / o.height); Object.assign(o, { left: nw / 2, top: nh / 2, scaleX: kk, scaleY: kk }); return; }
@@ -2382,7 +2462,13 @@
           o.left = o.left * k + dx; o.top = o.top * k + dy;
           o.scaleX = (o.scaleX || 1) * k; o.scaleY = (o.scaleY || 1) * k;
         });
-        p.json = JSON.stringify(j);
+        return JSON.stringify(j);
+      };
+      p.json = resizeSnapshot(p.json);
+      const history = pageHistories.get(p);
+      if (history && (nw !== old.width || nh !== old.height || k !== 1 || dx || dy)) {
+        history.undo = history.undo.map(resizeSnapshot);
+        history.redo = history.redo.map(resizeSnapshot);
       }
       p.thumb = null; p.preview = null;
       p.size = { ...newSize, mm: newSize.mm ? { ...newSize.mm } : null };
@@ -2392,7 +2478,8 @@
     $('#resizeModal').classList.add('hidden');
     tplKey = '';
     state = doc.pages[cur].json;
-    return gotoPage(cur, () => { fit(); renderTemplateThumbs(); scheduleAutosave(); toast((all ? 'Todas as páginas: ' : `Página ${cur + 1}: `) + sizeLabelOf(newSize)); });
+    designChanged();
+    return gotoPage(cur, () => { fit(); renderTemplateThumbs(); toast((all ? 'Todas as páginas: ' : `Página ${cur + 1}: `) + sizeLabelOf(newSize)); });
   }
   $('#resizeScope').querySelectorAll('button').forEach(b => b.onclick = () =>
     $('#resizeScope').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)));
@@ -2426,7 +2513,7 @@
       else if (e.key === 'Escape') endPresent();
       return;
     }
-    if ($('#editor').classList.contains('hidden')) return;
+    if ($('#editor').classList.contains('hidden') || $('#unsavedDialog').open) return;
     const ctrl = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
     if (ctrl && e.shiftKey && k === 'p') { e.preventDefault(); openResize(); return; }
     if (ctrl && k === 's') { e.preventDefault(); saveDesign(e.shiftKey); return; }
@@ -2513,17 +2600,19 @@
   });
 
   // ---------- ecrãs ----------
-  function openEditor(fromFile) {
+  function openEditor(fromFile, unsaved = false) {
+    doc.revision = Number(unsaved);
+    doc.savedRevision = 0;
     doc.pages.forEach((p, i) => { if (!p.size && i === cur) p.size = curSize(); });
     { const z0 = curSize(); doc.pages.forEach(p => { if (!p.size) p.size = { ...z0, mm: z0.mm ? { ...z0.mm } : null }; }); }
     $('#home').classList.add('hidden'); $('#editor').classList.remove('hidden');
     $('#docName').value = doc.name;
-    undoStack = []; redoStack = []; tplKey = '';
+    tplKey = '';
     fit(); renderUploads(); renderTemplateThumbs();
     return loadJSON(doc.pages[cur].json, () => {
       savePage();
       updateUndoButtons(); updateCtx(); refreshLayers(); updateBgDot();
-      $('#saveState').textContent = fromFile ? 'Aberto' : '';
+      $('#saveState').textContent = unsaved ? 'Alterações por guardar' : fromFile ? 'Aberto' : '';
       scheduleThumb();
       void saveAutosave();
     });
@@ -2556,7 +2645,12 @@
           ask.classList.toggle('hidden', !open);
           remove.disabled = resume.disabled = open;
         };
-        resume.onclick = () => openFromText(raw, native ? d.filePath || null : null, summary.id);
+        resume.onclick = () => {
+          if (doc?.projectId !== summary.id) return openFromText(raw, native ? d.filePath || null : null, summary.id);
+          $('#home').classList.add('hidden');
+          $('#editor').classList.remove('hidden');
+          fit();
+        };
         setConfirmation(false);
         remove.onclick = () => {
           const warning = native && d.filePath ? 'O ficheiro vai para a Reciclagem.' : 'Esta ação não pode ser anulada.';
@@ -2636,7 +2730,7 @@
           const record = native ? await native.historyOpen(entry.id) : { raw: await webHistory.read(entry.id), filePath: null };
           if (homeView !== 'history' || $('#home').classList.contains('hidden')) return;
           if (!record?.raw) throw new Error('Design indisponível');
-          openFromText(record.raw, record.filePath, entry.id);
+          await openFromText(record.raw, record.filePath, entry.id);
         } catch (error) {
           console.warn('Histórico do projeto', error);
           toast('Não foi possível abrir o design do histórico');
@@ -2992,7 +3086,7 @@
       if (fundo) setBgFill(fundo);
       if (validMargins) { doc.pages[cur].margins = validMargins; buildPages(); }
       flushAiEdit();
-      scheduleAutosave();
+      if (nome || validMargins) designChanged();
       return aiReadDesign();
     },
     async redimensionar_folha(a) {
@@ -3013,7 +3107,7 @@
         if (!nome) throw new Error('Indica o nome da página.');
         doc.pages[i].title = nome;
         buildPages();
-        scheduleAutosave();
+        designChanged();
       } else {
         pageAction({ adicionar: 'add', duplicar: 'dup', subir: 'up', descer: 'down', eliminar: 'del' }[acao], i);
         await loadQueue;
@@ -3171,7 +3265,12 @@
   $('#btnRedo').onclick = redo;
   $('#btnPresent').onclick = () => present(0);
   $('#btnFullscreen').onclick = () => present(cur);
-  $('#docName').onchange = e => { doc.name = e.target.value.trim() || 'Design sem título'; scheduleAutosave(); };
+  $('#docName').onchange = e => {
+    const name = e.target.value.trim() || 'Design sem título';
+    if (doc.name === name) return;
+    doc.name = name;
+    designChanged();
+  };
   $('#btnFile').onclick = e => {
     e.stopPropagation(); const m = $('#fileMenu'); const open = m.classList.contains('hidden'); $$('.menu').forEach(x => x.classList.add('hidden'));
     if (!open) return; m.classList.remove('hidden'); const r = $('#btnFile').getBoundingClientRect(); m.style.top = (r.bottom + 6) + 'px'; m.style.left = r.left + 'px';
@@ -3183,10 +3282,18 @@
   };
 
   setupHome(); setupPanels(); setupCtx(); setupAi();
-  if (native) native.onOpenPath(async p => { const r = await native.readPath(p); openFromText(r.data, r.path); });
+  if (native) native.onOpenPath(async p => {
+    try {
+      const r = await native.readPath(p);
+      await openFile(r.data, r.path, r.path);
+    } catch (error) {
+      console.error(error);
+      toast('Não foi possível abrir o ficheiro');
+    }
+  });
   (async () => {
     const pending = native ? await native.getPendingOpen() : null;
-    if (pending) openFromText(pending.data, pending.path); else showHome();
+    if (pending) await openFile(pending.data, pending.path, pending.path); else showHome();
   })();
 
   window.__jr = { canvas, get doc() { return doc; }, get cur() { return cur; }, exportAs, applyTemplate, addShape, addText, addIcon, addFrame, D,

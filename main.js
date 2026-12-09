@@ -202,6 +202,7 @@ function readOfferedDesign(file) {
 ipcMain.handle('read-path', (_e, file) => readOfferedDesign(file));
 
 ipcMain.handle('save-dialog', async (_e, { defaultName, filters, data, encoding, filePath, copyOf, copyId }) => {
+  const savingDesign = path.extname(defaultName).toLowerCase() === '.canja';
   let target = null;
   if (savePaths.has(filePath) && fs.existsSync(filePath) && fs.realpathSync(filePath) === savePaths.get(filePath)) {
     target = filePath;
@@ -213,6 +214,9 @@ ipcMain.handle('save-dialog', async (_e, { defaultName, filters, data, encoding,
     });
     if (r.canceled || !r.filePath) return null;
     target = path.resolve(r.filePath);
+  }
+  if (savingDesign && path.extname(target).toLowerCase() !== '.canja') {
+    throw new Error('Os designs CANJA são guardados com a extensão .canja');
   }
   const copying = isProjectId(copyId) && typeof copyOf === 'string' && path.isAbsolute(copyOf) &&
     /\.canja$/i.test(target) && encoding !== 'binary' && target !== copyOf &&
@@ -256,7 +260,8 @@ ipcMain.handle('open-dialog', async () => {
     properties: ['openFile'],
     filters: [
       { name: 'Design, PDF ou SVG', extensions: ['canja', 'jrstudio', 'json', 'pdf', 'svg'] },
-      { name: 'Design CANJA', extensions: ['canja', 'jrstudio', 'json'] },
+      { name: 'Design CANJA', extensions: ['canja'] },
+      { name: 'Design legado', extensions: ['jrstudio', 'json'] },
       { name: 'Documento PDF', extensions: ['pdf'] },
       { name: 'Gráfico SVG', extensions: ['svg'] }
     ]
