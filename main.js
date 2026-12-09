@@ -152,6 +152,17 @@ function archiveDesign(raw, design) {
   projectHistory.save(raw, design, association);
 }
 
+function readAutosaveWithHistory() {
+  try {
+    const raw = readAutosave();
+    if (raw) {
+      try { archiveDesign(raw, JSON.parse(raw)); }
+      catch (error) { console.warn('Não foi possível recuperar o último design para o histórico', error); }
+    }
+    return raw;
+  } catch { return null; }
+}
+
 ipcMain.handle('project-history-save', (_e, raw) => archiveDesign(raw, JSON.parse(raw)));
 ipcMain.handle('project-history-list', () => projectHistory.list());
 ipcMain.handle('project-history-open', (_e, id) => {
@@ -180,6 +191,7 @@ ipcMain.handle('project-history-open', (_e, id) => {
 ipcMain.handle('get-pending-open', () => {
   const f = pendingOpen; pendingOpen = null;
   if (!f) return null;
+  readAutosaveWithHistory();
   return readOfferedDesign(f);
 });
 
@@ -287,16 +299,7 @@ ipcMain.handle('read-pdf-font', (_e, rel) => {
 
 ipcMain.handle('autosave-clear', clearAutosave);
 
-ipcMain.handle('autosave-read', () => {
-  try {
-    const raw = readAutosave();
-    if (raw) {
-      try { archiveDesign(raw, JSON.parse(raw)); }
-      catch (error) { console.warn('Não foi possível recuperar o último design para o histórico', error); }
-    }
-    return raw;
-  } catch { return null; }
-});
+ipcMain.handle('autosave-read', readAutosaveWithHistory);
 
 ipcMain.handle('trash-design', async (_e, savedAt) => {
   if (deletingDesign) return false;

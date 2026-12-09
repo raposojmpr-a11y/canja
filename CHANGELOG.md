@@ -11,7 +11,7 @@ Alterações do CANJA (antes JR Studio). Datas no formato AAAA-MM-DD.
   - Aplicam-se a esta página ou a todas, ficam gravadas no ficheiro `.canja`, e as páginas novas ou duplicadas herdam-nas.
 - **Apagar o último design do início:** botão ✕ no canto superior direito do cartão «Último design», com confirmação. O ficheiro guardado vai para a Reciclagem na app, e a gravação automática é apagada na app e na web.
 - **Barra lateral no início:** acessos a **Criar**, **Início**, **Projetos** e **Modelos**. A barra pode ser recolhida. Em **Projetos**, podes retomar o último design guardado automaticamente ou escolher **Abrir ficheiro** para abrir um design guardado. Em **Modelos**, podes pré-visualizar um modelo e abri-lo como novo design editável.
-- **Projetos › Histórico:** galeria local de designs criados ou abertos na CANJA, com miniaturas, pesquisa por nome e agrupamento pela data da última gravação. Abre um design a partir da galeria para continuar a trabalhar nele, tanto na aplicação instalada como na web.
+- **Projetos › Histórico:** galeria local de designs criados ou abertos na CANJA, com miniaturas, pesquisa por nome e agrupamento pela data da última gravação. Abre um design a partir da galeria para continuar a trabalhar nele, tanto na aplicação instalada como na web. A última gravação automática da versão anterior também entra no histórico, mesmo quando abres a CANJA a partir de um ficheiro.
 - **Ligar IA na aplicação instalada:** inicia um servidor MCP local e abre a instalação da ligação no VS Code ou no Cursor. Inclui configuração para Claude Code, Codex e outros clientes MCP por HTTP. A IA pode ler, criar, editar, gravar e exportar designs e gerir páginas, modelos e elementos.
 
 ### Corrigido
