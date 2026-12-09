@@ -1,21 +1,28 @@
 # Plano: exportação para plotter (HP Click) e folha com medidas livres
 
-Estado: **fase 1 implementada a 09/12/2026** (ramo `feat/folha-mm-exportacao`). Capturas em `docs/capturas/`.
+Estado (09/12/2026): **fase 1 feita e publicada** (versão 1.2.0). Histórico das alterações em `CHANGELOG.md`; capturas em `docs/capturas/`.
 
-Feito na fase 1:
-- Criar design em mm ou px, com Normas (secções 4, 5 e 5.1); resolução 72/150/300 dpi, ajustada automaticamente nas folhas muito grandes (lado máximo 16 000 px).
-- Tamanho físico exato guardado no design (`unit`, `mm`, `dpi`); ficheiros antigos abrem como antes.
-- PDF em tamanho real (jsPDF em mm), SVG em mm, menu de exportação DXF · JPG · PDF · PNG · SVG com as opções de cada formato.
-- DXF: AutoCAD R12 (AC1009) em vez de R2000, por ser o formato que mais programas abrem; texto como TEXT (centrado/à direita respeitados), acentos como \U+XXXX; layers por tipo (FOLHA, FORMAS, LINHAS, TEXTO, ICONES), não por objeto.
-- Réguas em mm e barra de estado com norma · mm · dpi.
-- Testes: `npm test` (conversões, normas, MediaBox do A0, DXF mínimo).
+### ✅ Feito
+- [x] Criar design em mm ou px, com resolução 72/150/300 dpi (ajustada sozinha nas folhas muito grandes, lado máximo 16 000 px).
+- [x] Normas de papel pela tabela oficial da HP: ISO 216 · ANSI · ARCH · JIS · DIN 476, mais «Ecrã». O HP Click foi a referência para a **base de dados das normas**, não para imprimir (decisão do João, 09/12).
+- [x] Orientação ao alto / horizontal em ícones, ao estilo do diálogo de impressão da HP.
+- [x] Botão «Folha» dentro do editor (Ctrl+Shift+P), como no Inkscape: mudar o tamanho a meio do trabalho, mantendo o tamanho real do conteúdo ou ajustando-o.
+- [x] Tamanho por página e «Aplicar a: esta página / todas as páginas».
+- [x] Tamanho físico exato guardado em cada página (`size`: `width`, `height`, `dpi`, `unit`, `mm`); ficheiros antigos abrem como antes.
+- [x] PDF no tamanho real (jsPDF em mm), com páginas de tamanhos diferentes.
+- [x] SVG em mm.
+- [x] DXF R12 (AC1009) em mm, 1:1 — escolhido em vez do R2000 por abrir em mais programas; texto como TEXT (alinhamento respeitado), acentos como \U+XXXX; layers por tipo (FOLHA, FORMAS, LINHAS, TEXTO, ICONES).
+- [x] Menu de exportação DXF · JPG · PDF · PNG · SVG, com «Tamanho de saída» (folha ou qualquer norma) no PDF e no DXF.
+- [x] Réguas em mm e barra de estado com norma · mm · dpi.
+- [x] Testes (`npm test`) e capturas de ecrã.
+- [x] Versão web no GitHub Pages (https://raposojmpr-a11y.github.io/canja/).
 
-- 09/12: tamanho por página («Folha» → Aplicar a esta página ou a todas); PDF com páginas de tamanhos diferentes.
+### ⏳ Por fazer (fase 2)
+- [ ] PDF vetorial (svg2pdf.js), para texto e formas nítidos a qualquer escala.
+- [ ] Sangria e marcas de corte (as opções já aparecem no menu, desativadas).
+- [ ] Mosaico para folhas acima de 16 000 px (hoje baixa-se o dpi).
+- [ ] Abrir um DXF exportado no LibreCAD e no SketchUp e confirmar.
 
-Fica para a fase 2:
-- PDF vetorial (svg2pdf.js), sangria e marcas de corte (opções já visíveis no menu, desativadas).
-- Renderização em mosaico para folhas acima de 16 000 px (hoje baixa-se o dpi).
-- Testar no HP Click real e abrir o DXF no LibreCAD/SketchUp.
 Registado em 08/12/2026, a pedido do João: o Canva não permite exportar PDF para plotter com as medidas pretendidas.
 
 ## 1. Problema atual (v1.1.0)

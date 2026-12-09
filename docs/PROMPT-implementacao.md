@@ -1,5 +1,7 @@
 # Prompt de implementação: folha em mm, normas e exportação
 
+> ✅ **Executado a 09/12/2026** (PR #3 e seguintes, versão 1.2.0). Ver `CHANGELOG.md`. Fica como registo do pedido original.
+
 Para usar no Claude Code depois do rebranding para CANJA (09/12/2026). Se for antes, trocar `canja` por `jr-studio`.
 
 ```text
