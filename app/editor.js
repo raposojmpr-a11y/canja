@@ -99,6 +99,13 @@
   // ---------- util ----------
   const uid = () => Math.random().toString(36).slice(2, 10);
   const W = () => doc.width, H = () => doc.height;
+  const U = window.CANJA_UNITS;
+  // Tamanho físico da folha em mm: exato para designs criados em mm, derivado do dpi nos outros.
+  const docMm = () => doc.mm && doc.mm.w > 0 && doc.mm.h > 0 ? doc.mm : { w: U.pxToMm(W(), doc.dpi), h: U.pxToMm(H(), doc.dpi) };
+  const docSizeLabel = () => {
+    const m = docMm(), norm = U.normFor(m.w, m.h);
+    return `${norm ? norm + ' · ' : ''}${U.fmtMm(m.w)} × ${U.fmtMm(m.h)} mm`;
+  };
   const S = () => Math.min(W(), H()) / 1000;
   const el = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e; };
   const norm = s => (s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').trim();
@@ -203,8 +210,9 @@
   const printPreset = p => p && ['Impressão', 'Documentos'].includes(p.cat);
   const presetDpi = (width, height) => D.presets.some(p => printPreset(p) &&
     ((p.w === width && p.h === height) || (p.h === width && p.w === height))) ? 300 : 96;
-  function newDoc(w, h, name, dpi = 96) {
-    doc = { name: name || 'Design sem título', width: Math.round(w), height: Math.round(h), dpi, pages: [blankPage()], uploads: [], filePath: null };
+  function newDoc(w, h, name, dpi = 96, size = null) {
+    doc = { name: name || 'Design sem título', width: Math.round(w), height: Math.round(h), dpi, pages: [blankPage()], uploads: [], filePath: null,
+      unit: size && size.unit === 'mm' ? 'mm' : 'px', mm: size && size.unit === 'mm' ? { w: size.mmW, h: size.mmH } : null };
     cur = 0;
     openEditor();
   }
@@ -328,7 +336,7 @@
       head.querySelectorAll('button').forEach(b => b.onclick = e => { e.stopPropagation(); pageAction(b.dataset.a, i); });
       const surf = el('div', 'page-surface');
       surf.style.width = pw + 'px'; surf.style.height = ph + 'px';
-      if (i === cur) surf.appendChild(canvas.wrapperEl);
+      if (i === cur) { surf.appendChild(canvas.wrapperEl); if (doc.unit === 'mm') addRulers(surf, pw, ph); }
       else {
         const img = el('img'); img.alt = ''; if (p.preview) img.src = p.preview; surf.appendChild(img);
         surf.addEventListener('mousedown', () => gotoPage(i));
@@ -344,6 +352,38 @@
     canvas.calcOffset();
     $('#pageCounter').textContent = `${cur + 1} / ${doc.pages.length}`;
     schedulePreviews(sequence);
+  }
+  // Réguas em mm à volta da página ativa (designs criados em mm).
+  function addRulers(surf, pw, ph) {
+    const m = docMm(), dpr = window.devicePixelRatio || 1, T = 18;
+    const pxPerMm = pw / m.w;
+    const step = [1, 2, 5, 10, 20, 50, 100, 200, 500].find(s => s * pxPerMm >= 50) || 1000;
+    const minor = step / (step % 5 === 0 ? 5 : 2);
+    const make = (horiz) => {
+      const c = document.createElement('canvas'); c.className = 'ruler ' + (horiz ? 'ruler-h' : 'ruler-v');
+      const len = horiz ? pw : ph;
+      c.width = (horiz ? len : T) * dpr; c.height = (horiz ? T : len) * dpr;
+      c.style.width = (horiz ? len : T) + 'px'; c.style.height = (horiz ? T : len) + 'px';
+      const g = c.getContext('2d'); g.scale(dpr, dpr);
+      g.fillStyle = '#f7f7fa'; g.fillRect(0, 0, horiz ? len : T, horiz ? T : len);
+      g.strokeStyle = '#9a9fab'; g.fillStyle = '#5e6573'; g.font = '10px Segoe UI, sans-serif'; g.lineWidth = 1;
+      const total = horiz ? m.w : m.h;
+      for (let v = 0; v <= total + 1e-6; v += minor) {
+        const p = Math.round(v * pxPerMm) + 0.5, major = Math.abs(v / step - Math.round(v / step)) < 1e-6, t = major ? 9 : 4;
+        g.beginPath();
+        if (horiz) { g.moveTo(p, T); g.lineTo(p, T - t); } else { g.moveTo(T, p); g.lineTo(T - t, p); }
+        g.stroke();
+        if (major && v > 0) {
+          const label = String(Math.round(v));
+          if (horiz) g.fillText(label, p + 2, 9);
+          else { g.save(); g.translate(9, p - 2); g.rotate(-Math.PI / 2); g.fillText(label, 0, 0); g.restore(); }
+        }
+      }
+      return c;
+    };
+    const corner = el('div', 'ruler-corner', 'mm');
+    surf.classList.add('with-rulers');
+    surf.append(make(true), make(false), corner);
   }
   const previewScale = () => Math.min(zoom * (window.devicePixelRatio || 1), 2, pixelScaleLimit(W(), H(), 2.5e6));
   const previewIsCurrent = (page, mult) => page.preview && page.previewJSON === page.json &&
@@ -422,6 +462,7 @@
     canvas.setZoom(zoom);
     $('#zoomLabel').textContent = Math.round(zoom * 100) + '%';
     $('#zoomRange').value = Math.round(zoom * 100);
+    $('#sizeStatus').textContent = doc.unit === 'mm' ? `${docSizeLabel()} · ${doc.dpi} dpi` : `${W()} × ${H()} px`;
     if (!keep) buildPages();
     updateFloatbar();
   }
@@ -1611,7 +1652,7 @@
     });
     doc.uploads.forEach(includeAsset);
     return {
-      app: 'CANJA', version: 3, name: doc.name, width: W(), height: H(), dpi: doc.dpi,
+      app: 'CANJA', version: 4, name: doc.name, width: W(), height: H(), dpi: doc.dpi, unit: doc.unit || 'px', mm: doc.mm || null,
       pages, uploads: doc.uploads, assets: resources
     };
   }
@@ -1629,7 +1670,7 @@
     try {
       d = JSON.parse(text, (key, value) => ['__proto__', 'constructor', 'prototype'].includes(key) ? undefined : value);
     } catch { toast('Ficheiro inválido'); return; }
-    const validSize = value => Number.isInteger(value) && value >= 50 && value <= 8000;
+    const validSize = value => Number.isInteger(value) && value >= U.LIMITS.pxMin && value <= U.LIMITS.pxMax;
     if (!d || !validSize(d.width) || !validSize(d.height) || !Array.isArray(d.pages)) {
       toast('Este ficheiro não é um design válido do CANJA');
       return;
@@ -1645,7 +1686,9 @@
       }
       return importedAssets.get(id);
     };
-    doc = { name: typeof d.name === 'string' && d.name || 'Design', width: d.width, height: d.height, dpi: [96, 300].includes(d.dpi) ? d.dpi : presetDpi(d.width, d.height), uploads: (Array.isArray(d.uploads) ? d.uploads : []).map(importSource).filter(Boolean), filePath,
+    const dpi = Number.isFinite(d.dpi) && d.dpi >= 10 && d.dpi <= 1200 ? d.dpi : presetDpi(d.width, d.height);
+    const mm = d.unit === 'mm' && d.mm && U.validSize('mm', d.mm.w, d.mm.h) ? { w: d.mm.w, h: d.mm.h } : null;
+    doc = { name: typeof d.name === 'string' && d.name || 'Design', width: d.width, height: d.height, dpi, unit: mm ? 'mm' : 'px', mm, uploads: (Array.isArray(d.uploads) ? d.uploads : []).map(importSource).filter(Boolean), filePath,
       pages: d.pages.map(p => {
         const raw = p && p.canvas !== undefined ? p.canvas : p; // compatível com a versão 1
         const title = typeof p?.title === 'string' ? p.title : '';
@@ -1759,12 +1802,27 @@
 
   // ---------- exportar ----------
   $('#exportScale').oninput = e => { $('#exportScaleVal').textContent = e.target.value + '×'; };
-  $('#exportType').onchange = e => { $('#exportTransparent').closest('label').classList.toggle('hidden', e.target.value !== 'png'); $('#exportPages').closest('label').classList.toggle('hidden', e.target.value === 'pdf'); };
+  function updateExportMenu() {
+    const kind = $('#exportType').value;
+    $$('#exportMenu [data-for]').forEach(x => x.classList.toggle('hidden', !x.dataset.for.split(' ').includes(kind)));
+    if (doc.pages.length < 2) $('#exportPages').closest('label').classList.add('hidden');
+    $('#btnDoExport').textContent = 'Exportar ' + kind.toUpperCase();
+    const m = docMm(), n = doc.pages.length;
+    const info = {
+      dxf: `Escala 1:1 em mm · folha ${docSizeLabel()}. As imagens não passam para DXF.`,
+      jpg: `${W()} × ${H()} px por página (a 1×).`,
+      pdf: `${n > 1 ? n + ' páginas · ' : ''}Página: ${docSizeLabel()}. Imprime a 100 % (sem «ajustar à página»).`,
+      png: `${W()} × ${H()} px por página (a 1×).`,
+      svg: `${U.fmtMm(m.w)} × ${U.fmtMm(m.h)} mm, vetorial.`
+    }[kind];
+    $('#exportInfo').textContent = info;
+  }
+  $('#exportType').onchange = updateExportMenu;
   $('#btnExport').onclick = e => {
     e.stopPropagation(); const m = $('#exportMenu'); const open = m.classList.contains('hidden'); $$('.menu').forEach(x => x.classList.add('hidden'));
     if (!open) return; m.classList.remove('hidden');
     const r = $('#btnExport').getBoundingClientRect(); m.style.top = (r.bottom + 8) + 'px'; m.style.left = (r.right - m.offsetWidth) + 'px';
-    $('#exportPages').closest('label').classList.toggle('hidden', doc.pages.length < 2 || $('#exportType').value === 'pdf');
+    updateExportMenu();
   };
   $('#btnDoExport').onclick = () => { $('#exportMenu').classList.add('hidden'); exportAs($('#exportType').value, $('#exportPages').value, +$('#exportScale').value, $('#exportTransparent').checked); };
   async function exportAs(kind, pages = 'all', scale = 1, transparent = false) {
@@ -1784,9 +1842,10 @@
       if (kind === 'pdf') {
         toast('A gerar PDF…' + reduction, 20000);
         const { jsPDF } = window.jspdf;
-        const orient = width >= height ? 'landscape' : 'portrait';
-        const size = [width * 72 / dpi, height * 72 / dpi];
-        const pdf = new jsPDF({ orientation: orient, unit: 'pt', format: size, compress: true });
+        const mm = docMm();
+        const orient = mm.w >= mm.h ? 'landscape' : 'portrait';
+        const size = [mm.w, mm.h];
+        const pdf = new jsPDF({ orientation: orient, unit: 'mm', format: size, compress: true });
         for (const [n, { json }] of list.entries()) {
           const image = await renderPageBlob(json, width, height, multiplier, 'image/jpeg', 0.93, false);
           if (n > 0) pdf.addPage(size, orient);
@@ -1794,7 +1853,9 @@
         }
         const data = pdf.output('arraybuffer');
         const r = await saveOut({ name: base + '.pdf', filters: [{ name: 'PDF', extensions: ['pdf'] }], data, encoding: 'binary', mime: 'application/pdf' });
-        if (r) toast('PDF transferido' + reduction, 5000);
+        if (r) toast(`PDF exportado · ${docSizeLabel()}` + reduction, 5000);
+      } else if (kind === 'dxf') {
+        await exportDxf(list, base, total);
       } else {
         const multiple = list.length > 1;
         const folder = native && multiple ? await native.chooseFolder() : null;
@@ -1806,7 +1867,7 @@
         for (const { json, index } of list) {
           const name = `${base}${total > 1 ? '-' + (index + 1) : ''}.${kind}`;
           const data = svg
-            ? await renderPage(json, sc => sc.toSVG({ width, height, viewBox: { x: 0, y: 0, width, height } }))
+            ? await renderPage(json, sc => sc.toSVG({ width: U.round(docMm().w, 3) + 'mm', height: U.round(docMm().h, 3) + 'mm', viewBox: { x: 0, y: 0, width, height } }))
             : await renderPageBlob(json, width, height, multiplier, mime, 0.92, transparent && kind === 'png');
           if (folder) {
             await native.writeInFolder({ folder, name, data: svg ? data : await data.arrayBuffer(), encoding });
@@ -1821,6 +1882,75 @@
       }
     } catch (e) { console.error(e); toast('Erro ao exportar: ' + e.message, 5000); }
   }
+
+  // ---------- DXF ----------
+  function rgbOf(c) {
+    if (!c || typeof c !== 'string' || c === 'transparent') return null;
+    try { const col = new fabric.Color(c); return col.getAlpha() === 0 ? null : col.getSource(); } catch { return null; }
+  }
+  function dxfEntities(sc) {
+    const m = docMm(), kx = m.w / W(), ky = m.h / H();
+    const toMm = ([x, y]) => [x * kx, m.h - y * ky];
+    const out = [{ type: 'poly', layer: 'FOLHA', closed: true, color: 8, points: [[0, 0], [m.w, 0], [m.w, m.h], [0, m.h]] }];
+    let skipped = 0;
+    const walk = objs => objs.forEach(o => {
+      if (!o || o.isTemp || o.isBg || o.visible === false) return;
+      if (o.isBgImg || o.type === 'image') { skipped++; return; }
+      if (o.type === 'group' && !o.isIcon) { walk(o.getObjects()); return; }
+      if (o.type === 'group') { walk(o.getObjects().map(c => Object.assign(c, { isIcon: true }))); return; }
+      const M = o.calcTransformMatrix();
+      const color = U.aciFromRgb(rgbOf(o.stroke) || rgbOf(o.fill));
+      const layer = isText(o) ? 'TEXTO' : o.isIcon ? 'ICONES' : (o.type === 'line' || isLineish(o)) ? 'LINHAS' : 'FORMAS';
+      const poly = (local, closed) => out.push({ type: 'poly', layer, color, closed, points: local.map(([x, y]) => toMm(U.apply(M, x, y))) });
+      const w = o.width || 0, h = o.height || 0;
+      const off = o.pathOffset || { x: 0, y: 0 };
+      if (isText(o)) {
+        const lines = (o.textLines && o.textLines.length ? o.textLines : String(o.text || '').split('\n')).map(l => Array.isArray(l) ? l.join('') : l);
+        const sy = Math.hypot(M[2], M[3]);
+        const fs = (o.fontSize || 40) * sy * ky;
+        const align = o.textAlign === 'center' || o.textAlign === 'justify-center' ? 'center' : /right/.test(o.textAlign || '') ? 'right' : 'left';
+        const ax = align === 'center' ? 0 : align === 'right' ? w / 2 : -w / 2;
+        const [x, y] = toMm(U.apply(M, ax, -h / 2 + (o.fontSize || 40) * 0.85));
+        out.push({ type: 'text', layer, color, x, y, align, height: fs * 0.7, lineGap: fs * (o.lineHeight || 1.16), rotation: -Math.atan2(M[1], M[0]) * 180 / Math.PI, text: lines.join('\n') });
+      } else if (o.type === 'rect') poly([[-w / 2, -h / 2], [w / 2, -h / 2], [w / 2, h / 2], [-w / 2, h / 2]], true);
+      else if (o.type === 'triangle') poly([[0, -h / 2], [w / 2, h / 2], [-w / 2, h / 2]], true);
+      else if (o.type === 'circle') {
+        const sx = Math.hypot(M[0], M[1]), sy = Math.hypot(M[2], M[3]);
+        if (Math.abs(sx - sy) < 1e-6 && Math.abs(M[0] * M[2] + M[1] * M[3]) < 1e-6 && Math.abs(kx - ky) < 1e-9) {
+          const [cx, cy] = toMm(U.apply(M, 0, 0));
+          out.push({ type: 'circle', layer, color, cx, cy, r: o.radius * sx * kx });
+        } else poly(U.ellipsePoints(o.radius, o.radius), true);
+      } else if (o.type === 'ellipse') poly(U.ellipsePoints(o.rx, o.ry), true);
+      else if (o.type === 'polygon' || o.type === 'polyline') poly(o.points.map(p => [p.x - off.x, p.y - off.y]), o.type === 'polygon');
+      else if (o.type === 'line') { const p = o.calcLinePoints(); poly([[p.x1, p.y1], [p.x2, p.y2]], false); }
+      else if (o.type === 'path' && Array.isArray(o.path)) U.flattenPath(o.path).forEach(pl => poly(pl.points.map(([x, y]) => [x - off.x, y - off.y]), pl.closed));
+      else skipped++;
+    });
+    walk(sc.getObjects());
+    return { entities: out, skipped };
+  }
+  async function exportDxf(list, base, total) {
+    const multiple = list.length > 1;
+    const folder = native && multiple ? await native.chooseFolder() : null;
+    if (native && multiple && !folder) return;
+    toast('A gerar DXF…', 20000);
+    let skippedAll = 0;
+    const m = docMm();
+    for (const { json, index } of list) {
+      const { entities, skipped } = await renderPage(json, sc => dxfEntities(sc));
+      skippedAll += skipped;
+      const data = U.dxf(entities, { width: m.w, height: m.h });
+      const name = `${base}${total > 1 ? '-' + (index + 1) : ''}.dxf`;
+      if (folder) await native.writeInFolder({ folder, name, data });
+      else if (multiple) download(name, new Blob([data], { type: 'application/dxf' }));
+      else {
+        const r = await saveOut({ name, filters: [{ name: 'DXF', extensions: ['dxf'] }], data, mime: 'application/dxf' });
+        if (!r) return;
+      }
+    }
+    toast(`DXF exportado · ${docSizeLabel()} · 1:1 em mm` + (skippedAll ? ` · ${skippedAll} imagem(ns) não exportada(s)` : ''), 6000);
+  }
+  window.__dxfEntities = json => renderPage(json, sc => dxfEntities(sc));
 
   // ---------- apresentar ----------
   let presIdx = 0;
@@ -1851,7 +1981,7 @@
   }
   function doResize() {
     const nw = Math.round(+$('#resizeW').value), nh = Math.round(+$('#resizeH').value);
-    if (!(nw >= 50 && nh >= 50 && nw <= 8000 && nh <= 8000)) { toast('Tamanho entre 50 e 8000 px'); return; }
+    if (!U.validSize('px', nw, nh)) { toast(`Tamanho entre ${U.LIMITS.pxMin} e ${U.LIMITS.pxMax} px`); return; }
     if (cropCtx) finishCrop(true);
     flushCommitNow(); savePage();
     const scaleContent = $('#resizeScale').checked;
@@ -1868,7 +1998,8 @@
       });
       p.json = JSON.stringify(j); p.thumb = null; p.preview = null;
     });
-    if (nw !== W() || nh !== H()) doc.dpi = presetDpi(nw, nh);
+    if (doc.unit === 'mm') { const k2 = docMm().w / W(); doc.mm = { w: U.round(nw * k2, 3), h: U.round(nh * k2, 3) }; }
+    else if (nw !== W() || nh !== H()) doc.dpi = presetDpi(nw, nh);
     doc.width = nw; doc.height = nh;
     $('#resizeModal').classList.add('hidden');
     tplKey = '';
@@ -2013,7 +2144,8 @@
     if (raw) {
       try {
         const d = JSON.parse(raw);
-        $('#continueName').textContent = `${d.name} · ${d.width}×${d.height} px · ${d.pages.length} pág.`;
+        const sizeText = d.unit === 'mm' && d.mm ? `${U.normFor(d.mm.w, d.mm.h) || ''} ${U.fmtMm(d.mm.w)} × ${U.fmtMm(d.mm.h)} mm`.trim() : `${d.width}×${d.height} px`;
+        $('#continueName').textContent = `${d.name} · ${sizeText} · ${d.pages.length} pág.`;
         $('#continueThumb').src = d.thumb || '';
         $('#btnContinue').onclick = () => openFromText(raw, d.filePath || null);
         box.classList.remove('hidden');
@@ -2033,12 +2165,78 @@
       const b = el('button', '', c); b.onclick = () => { $('#homeSearch').value = c; filterHome(c); }; $('#heroChips').appendChild(b);
     });
     $('#homeSearch').oninput = e => filterHome(e.target.value);
-    $('#btnCustom').onclick = () => {
-      const w = +$('#customW').value, h = +$('#customH').value;
-      if (!(w >= 50 && h >= 50 && w <= 8000 && h <= 8000)) { toast('Tamanho entre 50 e 8000 px'); return; }
-      newDoc(w, h, 'Design personalizado');
-    };
+    setupSizePanel();
     $('#btnOpenHome').onclick = openDesign;
+  }
+  // Painel «Tamanho personalizado»: mm ou px, rodar, resolução e Normas.
+  function setupSizePanel() {
+    let unit = 'mm', name = 'A1';
+    const w = $('#customW'), h = $('#customH'), dpiSel = $('#customDpi');
+    const read = () => ({ w: +w.value, h: +h.value });
+    const setUnit = u => {
+      if (u === unit) return;
+      const a = +w.value, b = +h.value;
+      const dpi = +dpiSel.value || U.DEFAULT_DPI.mm;
+      if (u === 'px') { w.value = Math.round(U.mmToPx(a, dpi)); h.value = Math.round(U.mmToPx(b, dpi)); }
+      else { w.value = U.round(U.pxToMm(a, dpi), 1); h.value = U.round(U.pxToMm(b, dpi), 1); }
+      unit = u; name = 'Personalizado';
+      $$('#unitToggle button').forEach(x => x.classList.toggle('on', x.dataset.u === u));
+      update();
+    };
+    const update = () => {
+      const { w: a, h: b } = read();
+      const ok = U.validSize(unit, a, b);
+      $('#sizeErr').textContent = ok ? '' : unit === 'mm'
+        ? `Usa entre ${U.LIMITS.mmMin} e ${U.LIMITS.mmMax} mm` : `Usa entre ${U.LIMITS.pxMin} e ${U.LIMITS.pxMax} px`;
+      $('#dpiField').classList.toggle('hidden', unit !== 'mm');
+      if (!ok) return null;
+      const sz = U.sheet(unit, a, b, unit === 'mm' ? +dpiSel.value : U.DEFAULT_DPI.px);
+      const k = 56 / Math.max(sz.pxW, sz.pxH);
+      $('#sizeThumb').style.width = sz.pxW * k + 'px'; $('#sizeThumb').style.height = sz.pxH * k + 'px';
+      const norm = unit === 'mm' ? U.normFor(a, b) : null;
+      if (unit === 'mm') {
+        $('#sizeInfo1').textContent = `${norm || 'Personalizado'} · ${U.fmtMm(a)} × ${U.fmtMm(b)} mm`;
+        $('#sizeInfo2').textContent = `${sz.dpi} dpi · ${sz.pxW} × ${sz.pxH} px` + (sz.reduced ? ' (resolução ajustada ao tamanho)' : '');
+        $('#sizeInfo3').textContent = 'PDF em tamanho real';
+      } else {
+        $('#sizeInfo1').textContent = `Personalizado · ${sz.pxW} × ${sz.pxH} px`;
+        $('#sizeInfo2').textContent = `a ${sz.dpi} dpi = ${U.fmtMm(sz.mmW)} × ${U.fmtMm(sz.mmH)} mm`;
+        $('#sizeInfo3').textContent = 'Ideal para ecrã e redes sociais';
+      }
+      $$('#normsGrid button').forEach(x => x.classList.toggle('on', unit === 'mm' && norm && norm.split(' ')[0] === x.dataset.n));
+      return { sz, label: norm || name };
+    };
+    $$('#unitToggle button').forEach(b => b.onclick = () => setUnit(b.dataset.u));
+    w.oninput = h.oninput = () => { name = 'Personalizado'; update(); };
+    dpiSel.onchange = update;
+    $('#btnRotate').onclick = () => { [w.value, h.value] = [h.value, w.value]; update(); };
+    const grid = $('#normsGrid');
+    const addNorm = n => {
+      const b = el('button', 'norm' + (n.destaque ? '' : ' extra hidden'), '');
+      b.dataset.n = n.name;
+      b.append(el('b', '', ''), el('span', '', ''));
+      b.querySelector('b').textContent = n.name;
+      b.querySelector('span').textContent = `${U.fmtMm(n.w)} × ${U.fmtMm(n.h)} mm`;
+      b.onclick = () => {
+        if (unit !== 'mm') { unit = 'mm'; $$('#unitToggle button').forEach(x => x.classList.toggle('on', x.dataset.u === 'mm')); }
+        const landscape = +w.value > +h.value;
+        w.value = landscape ? n.h : n.w; h.value = landscape ? n.w : n.h; name = n.name; update();
+      };
+      grid.appendChild(b);
+    };
+    U.NORMS.filter(n => n.destaque).forEach(addNorm);
+    U.NORMS.filter(n => !n.destaque).forEach(addNorm);
+    $('#normsMore').onclick = () => {
+      const show = grid.querySelector('.extra.hidden') !== null;
+      grid.querySelectorAll('.extra').forEach(x => x.classList.toggle('hidden', !show));
+      $('#normsMore').textContent = show ? 'Ver menos normas' : 'Ver mais normas';
+    };
+    $('#btnCustom').onclick = () => {
+      const r = update();
+      if (!r) { toast($('#sizeErr').textContent); return; }
+      newDoc(r.sz.pxW, r.sz.pxH, r.label === 'Personalizado' ? 'Design personalizado' : 'Design ' + r.label, r.sz.dpi, r.sz);
+    };
+    update();
   }
   const filterHome = q => { q = norm(q); $$('#presetGrid .preset').forEach(b => b.classList.toggle('hidden', !!q && !b.dataset.q.includes(q))); };
 

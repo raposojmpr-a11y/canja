@@ -135,7 +135,7 @@ ipcMain.handle('choose-folder', async () => {
 
 ipcMain.handle('write-in-folder', (_e, { folder, name, data, encoding }) => {
   if (!exportFolders.has(folder) || fs.realpathSync(folder) !== folder || typeof name !== 'string' ||
-      path.basename(name) !== name || /[\\/:]/.test(name) || !/\.(png|jpg|svg)$/i.test(name)) {
+      path.basename(name) !== name || /[\\/:]/.test(name) || !/\.(png|jpg|svg|dxf)$/i.test(name)) {
     throw new Error('Destino de exportação não autorizado');
   }
   const p = path.join(folder, name);

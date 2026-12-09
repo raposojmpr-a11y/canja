@@ -32,11 +32,30 @@
     </div>
     <h2>Criar um design</h2>
     <div id="presetGrid" class="preset-grid"></div>
-    <div class="custom-size">
-      <span class="strong">Tamanho personalizado</span>
-      <input type="number" id="customW" value="1200" min="50" max="8000"> ×
-      <input type="number" id="customH" value="800" min="50" max="8000"> px
-      <button class="btn primary" id="btnCustom">Criar novo design</button>
+    <div class="size-panel" id="sizePanel">
+      <div class="size-head"><i data-ic="resize"></i><span class="strong">Tamanho personalizado</span></div>
+      <div class="unit-toggle" id="unitToggle" role="group" aria-label="Unidade">
+        <button data-u="mm" class="on">Milímetros (mm)</button>
+        <button data-u="px">Píxeis (px)</button>
+      </div>
+      <div class="size-row">
+        <label>Largura<input type="number" id="customW" value="594" step="any" aria-label="Largura"></label>
+        <span class="times">×</span>
+        <label>Altura<input type="number" id="customH" value="841" step="any" aria-label="Altura"></label>
+        <button class="sq" id="btnRotate" title="Rodar (trocar largura e altura)" aria-label="Rodar"><i data-ic="rotate-clockwise"></i></button>
+        <label class="dpi-field" id="dpiField">Resolução
+          <select id="customDpi"><option value="72">72 dpi</option><option value="150" selected>150 dpi</option><option value="300">300 dpi</option></select>
+        </label>
+      </div>
+      <div class="size-err" id="sizeErr" role="alert"></div>
+      <div class="size-info">
+        <div class="size-thumb"><div id="sizeThumb"></div></div>
+        <div><div id="sizeInfo1" class="strong"></div><div id="sizeInfo2" class="muted small"></div><div id="sizeInfo3" class="muted small"></div></div>
+      </div>
+      <div class="norms-title"><i data-ic="file"></i>Normas</div>
+      <div class="norms-grid" id="normsGrid"></div>
+      <button class="link-btn norms-more" id="normsMore">Ver mais normas</button>
+      <button class="btn primary wide" id="btnCustom">Criar design novo</button>
     </div>
   </div>
 </section>
@@ -71,19 +90,25 @@
         <div class="menu-title">Transferir</div>
         <label class="field">Tipo de ficheiro
           <select id="exportType">
-            <option value="png">PNG — imagem de alta qualidade</option>
+            <option value="dxf">DXF — desenho CAD (mm, 1:1)</option>
             <option value="jpg">JPG — imagem leve</option>
-            <option value="pdf">PDF — documento (todas as páginas)</option>
-            <option value="svg">SVG — vetorial</option>
+            <option value="pdf">PDF — impressão no tamanho real</option>
+            <option value="png">PNG — imagem de alta qualidade</option>
+            <option value="svg">SVG — vetorial em mm</option>
           </select>
         </label>
-        <label class="field">Tamanho <span class="range-val" id="exportScaleVal">1×</span>
+        <label class="field" data-for="jpg png">Tamanho <span class="range-val" id="exportScaleVal">1×</span>
           <input type="range" id="exportScale" min="0.5" max="4" step="0.5" value="1">
         </label>
-        <label class="field">Páginas
+        <label class="field" data-for="dxf jpg png svg">Páginas
           <select id="exportPages"><option value="all">Todas as páginas</option><option value="current">Página atual</option></select>
         </label>
-        <label class="check"><input type="checkbox" id="exportTransparent"> Fundo transparente (PNG)</label>
+        <label class="check" data-for="png"><input type="checkbox" id="exportTransparent"> Fundo transparente</label>
+        <label class="field" data-for="pdf">Modo
+          <select id="exportPdfMode"><option value="raster">Imagem de alta resolução</option><option value="vector" disabled>Vetorial (em breve)</option></select>
+        </label>
+        <label class="check" data-for="pdf"><input type="checkbox" id="exportBleed" disabled> Sangria e marcas de corte (em breve)</label>
+        <div class="export-info" id="exportInfo"></div>
         <button class="btn primary wide" id="btnDoExport">Transferir</button>
       </div>
     </div>
@@ -244,6 +269,7 @@
 
       <footer class="bottombar">
         <button class="pill" id="btnPagesGrid"><i data-ic="grid-dots"></i>Páginas <span id="pageCounter">1 / 1</span></button>
+        <span class="size-status" id="sizeStatus"></span>
         <div class="spacer"></div>
         <input type="range" id="zoomRange" min="10" max="400" value="100">
         <button class="pill zoom-val" id="zoomLabel">100%</button>
@@ -341,6 +367,7 @@
 <script src="vendor/jspdf.umd.min.js"></script>
 <script src="assets/ui-icons.js"></script>
 <script src="assets/fontlist.js"></script>
+<script src="units.js"></script>
 <script src="data.js"></script>
 <script src="pdf-import.js"></script>
 <script src="editor.js"></script>

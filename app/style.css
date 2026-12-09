@@ -270,3 +270,37 @@ kbd{margin-left:auto;font:11px var(--font);color:var(--muted)}
 .toast{position:fixed;left:50%;bottom:70px;transform:translateX(-50%);background:#0e1318;color:#fff;padding:10px 18px;border-radius:10px;font-size:13px;z-index:300;box-shadow:var(--shadow)}
 ::-webkit-scrollbar{width:10px;height:10px}
 ::-webkit-scrollbar-thumb{background:#c9cbd3;border-radius:6px;border:2px solid transparent;background-clip:content-box}
+
+/* ---------- tamanho personalizado (mm / px) e normas ---------- */
+.size-panel{background:#fff;border:1px solid var(--line);border-radius:12px;padding:16px;margin-top:24px;max-width:560px}
+.size-head{display:flex;align-items:center;gap:8px;margin-bottom:12px}
+.unit-toggle{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:12px}
+.unit-toggle button{height:36px;border:1px solid var(--line2);border-radius:8px;background:#fff;font-weight:600}
+.unit-toggle button.on{background:var(--accent);border-color:var(--accent);color:#fff}
+.size-row{display:flex;align-items:flex-end;gap:8px;flex-wrap:wrap}
+.size-row label{display:flex;flex-direction:column;font-size:12px;color:var(--muted);gap:3px}
+.size-row input{width:110px;padding:8px;border:1px solid var(--line2);border-radius:8px}
+.size-row select{padding:8px;border:1px solid var(--line2);border-radius:8px;background:#fff}
+.size-row .times{padding-bottom:9px;color:var(--muted)}
+.size-err{color:#c62828;font-size:13px;min-height:18px;margin-top:4px}
+.size-info{display:flex;gap:12px;align-items:center;margin:4px 0 14px}
+.size-thumb{width:70px;height:70px;display:grid;place-items:center;background:#f4f4f7;border-radius:8px;flex-shrink:0}
+.size-thumb div{background:#fff;border:1px solid var(--line2);box-shadow:0 1px 4px rgba(0,0,0,.1)}
+.norms-title{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted);margin-bottom:6px}
+.norms-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:6px}
+.norm{border:1px solid var(--line2);border-radius:8px;background:#fff;text-align:left;padding:6px 10px;display:flex;flex-direction:column}
+.norm b{font-size:13px} .norm span{font-size:11px;color:var(--muted)}
+.norm:hover{border-color:var(--accent)} .norm.on{border-color:var(--accent);background:var(--accent-soft)}
+.norms-more{float:none;display:block;margin:8px 0 12px}
+.btn.wide{width:100%;justify-content:center}
+
+/* ---------- réguas em mm ---------- */
+.page-surface.with-rulers{margin-top:18px}
+.ruler{position:absolute;pointer-events:none}
+.ruler-h{left:0;top:-18px}
+.ruler-v{left:-18px;top:0}
+.ruler-corner{position:absolute;left:-18px;top:-18px;width:18px;height:18px;font-size:9px;color:var(--muted);display:grid;place-items:center;background:#f7f7fa;pointer-events:none}
+.size-status{font-size:12px;color:var(--muted);margin-left:8px;white-space:nowrap}
+
+/* ---------- menu de exportação ---------- */
+.export-info{font-size:12px;color:var(--muted);background:#f6f4fb;border-radius:8px;padding:8px 10px;margin:4px 0 10px;line-height:1.4}
