@@ -60,3 +60,11 @@ test('caminhos com curvas passam a polilinhas', () => {
   assert.ok(polys[0].closed);
   assert.equal(polys[0].points.length, 2 + 8);
 });
+
+test('normas pela tabela da HP: cinco grupos, cada um com tamanhos', () => {
+  assert.deepEqual(U.NORM_GROUPS, ['ISO 216', 'ANSI', 'ARCH', 'JIS', 'DIN 476']);
+  for (const g of U.NORM_GROUPS) assert.ok(U.NORMS.some(n => n.group === g), g);
+  assert.ok(U.NORMS.every(n => U.NORM_GROUPS.includes(n.group) && n.w < n.h));
+  assert.equal(U.NORMS.find(n => n.name === 'JIS B0').w, 1030);
+  assert.equal(U.NORMS.find(n => n.name === 'ARCH E2').h, 965);
+});

@@ -2193,7 +2193,7 @@
       const sz = U.sheet(unit, a, b, unit === 'mm' ? +dpiSel.value : U.DEFAULT_DPI.px);
       const k = 56 / Math.max(sz.pxW, sz.pxH);
       $('#sizeThumb').style.width = sz.pxW * k + 'px'; $('#sizeThumb').style.height = sz.pxH * k + 'px';
-      const norm = unit === 'mm' ? U.normFor(a, b) : null;
+      const norm = unit !== 'mm' ? null : name !== 'Personalizado' && U.NORMS.some(n => n.name === name) ? name + (a > b ? ' horizontal' : '') : U.normFor(a, b);
       if (unit === 'mm') {
         $('#sizeInfo1').textContent = `${norm || 'Personalizado'} · ${U.fmtMm(a)} × ${U.fmtMm(b)} mm`;
         $('#sizeInfo2').textContent = `${sz.dpi} dpi · ${sz.pxW} × ${sz.pxH} px` + (sz.reduced ? ' (resolução ajustada ao tamanho)' : '');
@@ -2203,17 +2203,28 @@
         $('#sizeInfo2').textContent = `a ${sz.dpi} dpi = ${U.fmtMm(sz.mmW)} × ${U.fmtMm(sz.mmH)} mm`;
         $('#sizeInfo3').textContent = 'Ideal para ecrã e redes sociais';
       }
-      $$('#normsGrid button').forEach(x => x.classList.toggle('on', unit === 'mm' && norm && norm.split(' ')[0] === x.dataset.n));
+      $$('#normsGrid button').forEach(x => x.classList.toggle('on', unit === 'mm' && x.dataset.n === name));
       return { sz, label: norm || name };
     };
     $$('#unitToggle button').forEach(b => b.onclick = () => setUnit(b.dataset.u));
     w.oninput = h.oninput = () => { name = 'Personalizado'; update(); };
     dpiSel.onchange = update;
     $('#btnRotate').onclick = () => { [w.value, h.value] = [h.value, w.value]; update(); };
-    const grid = $('#normsGrid');
-    const addNorm = n => {
-      const b = el('button', 'norm' + (n.destaque ? '' : ' extra hidden'), '');
-      b.dataset.n = n.name;
+    const grid = $('#normsGrid'), groups = $('#normGroups');
+    let group = 'ISO 216';
+    const showGroup = g => {
+      group = g;
+      groups.querySelectorAll('button').forEach(x => x.classList.toggle('on', x.dataset.g === g));
+      grid.querySelectorAll('.norm').forEach(x => x.classList.toggle('hidden', x.dataset.g !== g));
+    };
+    U.NORM_GROUPS.forEach(g => {
+      const b = el('button', '', ''); b.textContent = g; b.dataset.g = g; b.setAttribute('role', 'tab');
+      b.onclick = () => showGroup(g);
+      groups.appendChild(b);
+    });
+    U.NORMS.forEach(n => {
+      const b = el('button', 'norm', '');
+      b.dataset.n = n.name; b.dataset.g = n.group;
       b.append(el('b', '', ''), el('span', '', ''));
       b.querySelector('b').textContent = n.name;
       b.querySelector('span').textContent = `${U.fmtMm(n.w)} × ${U.fmtMm(n.h)} mm`;
@@ -2223,14 +2234,8 @@
         w.value = landscape ? n.h : n.w; h.value = landscape ? n.w : n.h; name = n.name; update();
       };
       grid.appendChild(b);
-    };
-    U.NORMS.filter(n => n.destaque).forEach(addNorm);
-    U.NORMS.filter(n => !n.destaque).forEach(addNorm);
-    $('#normsMore').onclick = () => {
-      const show = grid.querySelector('.extra.hidden') !== null;
-      grid.querySelectorAll('.extra').forEach(x => x.classList.toggle('hidden', !show));
-      $('#normsMore').textContent = show ? 'Ver menos normas' : 'Ver mais normas';
-    };
+    });
+    showGroup(group);
     $('#btnCustom').onclick = () => {
       const r = update();
       if (!r) { toast($('#sizeErr').textContent); return; }

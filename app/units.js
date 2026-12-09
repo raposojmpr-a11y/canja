@@ -5,31 +5,49 @@
 
   const MM_PER_IN = 25.4;
 
-  // Normas de papel (mm, ao alto). «destaque» = mostradas logo no painel; as outras em «Ver mais».
+  // Normas de papel (mm, ao alto), pela tabela oficial da HP «Worldwide Media and Paper Sizes»
+  // (support.hp.com/us-en/document/bpq04022), a mesma organização dos tamanhos que o HP Click usa:
+  // ISO 216, ANSI, ARCH, JIS e DIN 476. «destaque» = tamanho mostrado por omissão no painel.
+  const NORM_GROUPS = ['ISO 216', 'ANSI', 'ARCH', 'JIS', 'DIN 476'];
   const NORMS = [
-    { name: 'A0', w: 841, h: 1189, group: 'ISO A', destaque: true },
-    { name: 'A1', w: 594, h: 841, group: 'ISO A', destaque: true },
-    { name: 'A2', w: 420, h: 594, group: 'ISO A', destaque: true },
-    { name: 'A3', w: 297, h: 420, group: 'ISO A', destaque: true },
-    { name: 'A4', w: 210, h: 297, group: 'ISO A', destaque: true },
-    { name: 'A5', w: 148, h: 210, group: 'ISO A' },
-    { name: '2A0', w: 1189, h: 1682, group: 'ISO A' },
-    { name: 'B0', w: 1000, h: 1414, group: 'ISO B' },
-    { name: 'B1', w: 707, h: 1000, group: 'ISO B', destaque: true },
-    { name: 'B2', w: 500, h: 707, group: 'ISO B' },
-    { name: 'B3', w: 353, h: 500, group: 'ISO B' },
-    { name: 'B4', w: 250, h: 353, group: 'ISO B' },
+    { name: 'A4', w: 210, h: 297, group: 'ISO 216' },
+    { name: 'A3', w: 297, h: 420, group: 'ISO 216' },
+    { name: 'A2', w: 420, h: 594, group: 'ISO 216' },
+    { name: 'A1', w: 594, h: 841, group: 'ISO 216', destaque: true },
+    { name: 'A0', w: 841, h: 1189, group: 'ISO 216' },
+    { name: 'B4', w: 250, h: 353, group: 'ISO 216' },
+    { name: 'B3', w: 353, h: 500, group: 'ISO 216' },
+    { name: 'B2', w: 500, h: 707, group: 'ISO 216' },
+    { name: 'B1', w: 707, h: 1000, group: 'ISO 216' },
     { name: 'ANSI A', w: 215.9, h: 279.4, group: 'ANSI' },
     { name: 'ANSI B', w: 279.4, h: 431.8, group: 'ANSI' },
     { name: 'ANSI C', w: 431.8, h: 558.8, group: 'ANSI' },
     { name: 'ANSI D', w: 558.8, h: 863.6, group: 'ANSI' },
-    { name: 'ANSI E', w: 863.6, h: 1117.6, group: 'ANSI', destaque: true },
+    { name: 'ANSI E', w: 863.6, h: 1117.6, group: 'ANSI' },
+    { name: 'ANSI F', w: 711.2, h: 1016, group: 'ANSI' },
     { name: 'ARCH A', w: 228.6, h: 304.8, group: 'ARCH' },
     { name: 'ARCH B', w: 304.8, h: 457.2, group: 'ARCH' },
     { name: 'ARCH C', w: 457.2, h: 609.6, group: 'ARCH' },
-    { name: 'ARCH D', w: 609.6, h: 914.4, group: 'ARCH', destaque: true },
+    { name: 'ARCH D', w: 609.6, h: 914.4, group: 'ARCH' },
+    { name: 'ARCH E', w: 914.4, h: 1219.2, group: 'ARCH' },
     { name: 'ARCH E1', w: 762, h: 1066.8, group: 'ARCH' },
-    { name: 'ARCH E', w: 914.4, h: 1219.2, group: 'ARCH' }
+    { name: 'ARCH E2', w: 660, h: 965, group: 'ARCH' },
+    { name: 'ARCH E3', w: 686, h: 991, group: 'ARCH' },
+    { name: 'JIS A4', w: 210, h: 297, group: 'JIS' },
+    { name: 'JIS A3', w: 297, h: 420, group: 'JIS' },
+    { name: 'JIS A2', w: 420, h: 594, group: 'JIS' },
+    { name: 'JIS A1', w: 594, h: 841, group: 'JIS' },
+    { name: 'JIS A0', w: 841, h: 1189, group: 'JIS' },
+    { name: 'JIS B4', w: 257, h: 364, group: 'JIS' },
+    { name: 'JIS B3', w: 364, h: 515, group: 'JIS' },
+    { name: 'JIS B2', w: 515, h: 728, group: 'JIS' },
+    { name: 'JIS B1', w: 728, h: 1030, group: 'JIS' },
+    { name: 'JIS B0', w: 1030, h: 1456, group: 'JIS' },
+    { name: 'C4', w: 229, h: 324, group: 'DIN 476' },
+    { name: 'C3', w: 324, h: 458, group: 'DIN 476' },
+    { name: 'C2', w: 458, h: 648, group: 'DIN 476' },
+    { name: 'C1', w: 648, h: 917, group: 'DIN 476' },
+    { name: 'C0', w: 917, h: 1297, group: 'DIN 476' }
   ];
 
   const LIMITS = { mmMin: 10, mmMax: 5000, pxMin: 50, pxMax: 30000, sideMax: 16000 };
@@ -184,7 +202,7 @@
     return pts;
   }
 
-  const api = { MM_PER_IN, NORMS, LIMITS, DEFAULT_DPI, round, mmToPx, pxToMm, mmToPt, effectiveDpi, sheet, validSize, normFor, fmtMm,
+  const api = { MM_PER_IN, NORMS, NORM_GROUPS, LIMITS, DEFAULT_DPI, round, mmToPx, pxToMm, mmToPt, effectiveDpi, sheet, validSize, normFor, fmtMm,
     dxf, aciFromRgb, apply, flattenPath, ellipsePoints };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.CANJA_UNITS = api;

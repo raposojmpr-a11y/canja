@@ -43,6 +43,8 @@ Verificado em `app/editor.js` e `app/data.js`:
 
 ## 4. Presets a incluir (categoria «Normas»)
 
+**Atualização 09/12/2026 (decisão do João):** o HP Click era a referência para a *base de dados das normas*, não para imprimir. A lista da app passou a seguir a tabela oficial da HP «Worldwide Media and Paper Sizes» (https://support.hp.com/us-en/document/bpq04022), organizada como a HP: **ISO 216, ANSI, ARCH, JIS e DIN 476** (inclui ANSI F, ARCH E2/E3, JIS B0–B4 e C0–C4). As tabelas abaixo ficam como histórico.
+
 Na interface aparecem só como **«Normas»**. São normas de papel (ISO 216, ANSI, ARCH), não são exclusivas de plotter nem do HP Click.
 
 Todas as medidas em mm, largura × altura ao alto. Cada preset deve ter um botão para rodar para horizontal.
