@@ -17,7 +17,7 @@ Alterações do CANJA (antes JR Studio). Datas no formato AAAA-MM-DD.
 - O botão ✕ de apagar o último design fica branco em repouso e fica vermelho ao passar o rato.
 
 ### Planeado
-- **Biblioteca:** área para guardar recursos reutilizáveis entre designs, como imagens, logótipos e modelos.
+- **Biblioteca:** galeria de todos os teus designs, organizada por data, onde podes encontrar e reabrir trabalhos anteriores.
 
 ## [1.2.0] — 2026-12-09
 
