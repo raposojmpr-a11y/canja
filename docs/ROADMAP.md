@@ -17,6 +17,7 @@ A parte de impressão (folha em mm, normas, PDF em tamanho real, DXF) está em `
 | 8 | ⏳ | Painel de modelos e pesquisa de elementos | LidoJS, kenvinlu/canva-editor | Só referência de interface (React, sem Fabric). |
 | 9 | ✅ Feito (09/12) | Versão web (GitHub Pages) para usar sem instalar | — | https://raposojmpr-a11y.github.io/canja/ — guardar e exportar por descarga do browser. |
 | 10 | ⏳ | Botão para mudar a app para inglês na hora (PT ⇄ EN), sem reiniciar | — | Botão na barra de cima (ex.: «PT · EN»). Passar todos os textos da interface (`index.html`, `editor.js`, menus, avisos, normas, nomes das margens, `main.js`) para um dicionário `app/i18n/pt.json` + `en.json` e uma função `t('chave')`. Ao trocar, atualizar os textos no DOM sem perder o trabalho aberto. Guardar a escolha (`localStorage` na web, definições na app). Começar pelo idioma do sistema. Os nomes das normas (A4, ANSI…) não mudam; as margens do Word passam a Normal/Narrow/Moderate/Wide/Mirrored. Rever também o README em inglês. |
+| 11 | ⏳ | Início mais limpo: o painel «Tamanho personalizado» sai do ecrã inicial e fica só um botão **«Criar canvas»**; o painel (mm/px, orientação, resolução, normas) abre só depois de carregar no botão | — | Reutilizar o `sizePanel()` que já existe numa janela, como a «Folha» do editor. Junta também os dois sítios de escolher tamanho (grelha de predefinições + painel), que hoje aparecem os dois no início. |
 
 Legenda: ✅ feito · ⏳ por fazer. O que já foi feito está detalhado em `CHANGELOG.md`.
 
