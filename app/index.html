@@ -299,6 +299,20 @@
     <div class="sidepop-head"><h3>Configurar folha</h3><button class="sq" data-close="resizeModal" aria-label="Fechar"><i data-ic="x"></i></button></div>
     <div class="muted small" id="sheetNow"></div>
     <div class="size-panel embedded" id="sheetPanel"></div>
+    <div class="margins-box" id="marginsBox">
+      <div class="seg-label"><b>Margens</b><span>· guias no ecrã, não são impressas</span></div>
+      <div class="margin-presets" id="marginPresets" role="group" aria-label="Margens predefinidas"></div>
+      <div class="margin-grid">
+        <label>Superior<input type="number" id="mTop" min="0" step="0.5"></label>
+        <label>Inferior<input type="number" id="mBottom" min="0" step="0.5"></label>
+        <label><span id="mLeftLbl">Esquerda</span><input type="number" id="mLeft" min="0" step="0.5"></label>
+        <label><span id="mRightLbl">Direita</span><input type="number" id="mRight" min="0" step="0.5"></label>
+        <label>Medianiz<input type="number" id="mGutter" min="0" step="0.5"></label>
+        <label>Posição da medianiz<select id="mGutterPos"><option value="left">Esquerda</option><option value="top">Superior</option></select></label>
+      </div>
+      <label class="check"><input type="checkbox" id="mMirror"> Margens simétricas <span class="muted small">(frente e verso: interior/exterior)</span></label>
+      <div class="muted small" id="marginsNote">Valores em mm.</div>
+    </div>
     <div class="seg-field scope-row" id="resizeScopeRow"><span class="seg-label">Aplicar a</span>
       <div class="seg seg-text" id="resizeScope" role="group" aria-label="Aplicar a">
         <button data-s="cur" class="on">Esta página</button><button data-s="all">Todas as páginas</button>

@@ -202,8 +202,47 @@
     return pts;
   }
 
+  // Margens ao estilo do Word (Esquema › Margens), em mm. Guias de ecrã: não são impressas.
+  const MARGIN_PRESETS = [
+    { id: 'none', name: 'Nenhuma', m: { top: 0, bottom: 0, left: 0, right: 0, gutter: 0, gutterPos: 'left', mirror: false } },
+    { id: 'normal', name: 'Normal', m: { top: 25, bottom: 25, left: 30, right: 30, gutter: 0, gutterPos: 'left', mirror: false } },
+    { id: 'narrow', name: 'Estreita', m: { top: 12.7, bottom: 12.7, left: 12.7, right: 12.7, gutter: 0, gutterPos: 'left', mirror: false } },
+    { id: 'moderate', name: 'Moderada', m: { top: 25.4, bottom: 25.4, left: 19.1, right: 19.1, gutter: 0, gutterPos: 'left', mirror: false } },
+    { id: 'wide', name: 'Larga', m: { top: 25.4, bottom: 25.4, left: 50.8, right: 50.8, gutter: 0, gutterPos: 'left', mirror: false } },
+    { id: 'mirrored', name: 'Espelhada', m: { top: 25.4, bottom: 25.4, left: 31.8, right: 25.4, gutter: 0, gutterPos: 'left', mirror: true } }
+  ];
+  const MARGIN_KEYS = ['top', 'bottom', 'left', 'right', 'gutter'];
+  const noMargins = () => ({ ...MARGIN_PRESETS[0].m });
+  // Aceita só valores coerentes com a folha; devolve null se não couber.
+  function cleanMargins(m, w, h) {
+    if (!m || typeof m !== 'object') return null;
+    const o = { gutterPos: m.gutterPos === 'top' ? 'top' : 'left', mirror: !!m.mirror };
+    for (const k of MARGIN_KEYS) {
+      const v = Number(m[k] || 0);
+      if (!Number.isFinite(v) || v < 0 || v > 2000) return null;
+      o[k] = round(v, 2);
+    }
+    const g = o.gutter, side = o.gutterPos === 'left';
+    if (o.left + o.right + (side ? g : 0) >= w || o.top + o.bottom + (side ? 0 : g) >= h) return null;
+    return o;
+  }
+  // Retângulo útil (mm) da página n (1, 2, 3…). Margens simétricas: páginas pares trocam interior/exterior.
+  function marginBox(m, w, h, n = 1) {
+    const z = m || noMargins();
+    let left = z.left, right = z.right, top = z.top;
+    if (z.gutterPos === 'top' && !z.mirror) top += z.gutter; else left += z.gutter;
+    if (z.mirror && n % 2 === 0) [left, right] = [right, left];
+    return { x: left, y: top, w: w - left - right, h: h - top - z.bottom, left, right, top, bottom: z.bottom };
+  }
+  const hasMargins = m => !!m && MARGIN_KEYS.some(k => m[k] > 0);
+  function marginPresetId(m) {
+    if (!hasMargins(m)) return 'none';
+    const p = MARGIN_PRESETS.find(x => MARGIN_KEYS.every(k => Math.abs(x.m[k] - m[k]) < 0.05) && x.m.mirror === !!m.mirror);
+    return p ? p.id : 'custom';
+  }
+
   const api = { MM_PER_IN, NORMS, NORM_GROUPS, LIMITS, DEFAULT_DPI, round, mmToPx, pxToMm, mmToPt, effectiveDpi, sheet, validSize, normFor, fmtMm,
-    dxf, aciFromRgb, apply, flattenPath, ellipsePoints };
+    dxf, aciFromRgb, apply, flattenPath, ellipsePoints, MARGIN_PRESETS, noMargins, cleanMargins, marginBox, hasMargins, marginPresetId };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.CANJA_UNITS = api;
 })(typeof window !== 'undefined' ? window : globalThis);

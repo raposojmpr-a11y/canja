@@ -364,6 +364,7 @@
         const img = el('img'); img.alt = ''; if (p.preview) img.src = p.preview; surf.appendChild(img);
         surf.addEventListener('mousedown', () => gotoPage(i));
       }
+      addMarginGuides(surf, p, i, i === cur ? curSize() : sizeOf(p));
       block.append(head, surf);
       pagesCol.appendChild(block);
     });
@@ -375,6 +376,24 @@
     canvas.calcOffset();
     $('#pageCounter').textContent = `${cur + 1} / ${doc.pages.length}`;
     schedulePreviews(sequence);
+  }
+  // Guias das margens (tracejado), só no ecrã; a medianiz aparece sombreada.
+  function addMarginGuides(surf, p, i, z) {
+    if (!U.hasMargins(p.margins)) return;
+    const m = mmOf(z), b = U.marginBox(p.margins, m.w, m.h, i + 1);
+    const k = parseFloat(surf.style.width) / m.w;
+    const box = el('div', 'margin-guide');
+    Object.assign(box.style, { left: b.x * k + 'px', top: b.y * k + 'px', width: Math.max(0, b.w * k) + 'px', height: Math.max(0, b.h * k) + 'px' });
+    surf.appendChild(box);
+    const g = p.margins.gutter;
+    if (g > 0) {
+      const gb = el('div', 'margin-guide gutter'), top = p.margins.gutterPos === 'top' && !p.margins.mirror;
+      const onRight = p.margins.mirror && (i + 1) % 2 === 0;
+      Object.assign(gb.style, top
+        ? { left: 0, top: 0, width: '100%', height: g * k + 'px' }
+        : { left: onRight ? (m.w - g) * k + 'px' : 0, top: 0, width: g * k + 'px', height: '100%' });
+      surf.appendChild(gb);
+    }
   }
   // Réguas em mm à volta da página ativa (designs criados em mm).
   function addRulers(surf, pw, ph) {
@@ -462,7 +481,7 @@
     flushCommitNow(); savePage(); capturePreview();
     const P = doc.pages;
     if ((a === 'add' || a === 'dup') && i < cur) cur++;
-    if (a === 'add') { P.splice(i + 1, 0, { ...blankPage(), size: { ...sizeOf(P[i]) } }); gotoPage(i + 1, () => {}); }
+    if (a === 'add') { P.splice(i + 1, 0, { ...blankPage(), size: { ...sizeOf(P[i]) }, margins: P[i].margins ? { ...P[i].margins } : null }); gotoPage(i + 1, () => {}); }
     else if (a === 'dup') { const p = P[i]; P.splice(i + 1, 0, { ...p, title: p.title ? p.title + ' (cópia)' : '' }); gotoPage(i + 1, () => {}); }
     else if (a === 'del') {
       if (P.length < 2) { toast('O design precisa de pelo menos uma página'); return; }
@@ -1678,7 +1697,7 @@
       const canvas = p.json ? JSON.parse(p.json) : null;
       visitCanvasJSON(canvas, object => includeAsset(object.src));
       const z = p === doc.pages[cur] ? curSize() : sizeOf(p);
-      return { title: p.title || '', canvas, size: z };
+      return { title: p.title || '', canvas, size: z, margins: U.hasMargins(p.margins) ? p.margins : null };
     });
     doc.uploads.forEach(includeAsset);
     return {
@@ -1727,7 +1746,8 @@
           ? { width: ps.width, height: ps.height, dpi: ps.dpi, unit: ps.unit === 'mm' && ps.mm && U.validSize('mm', ps.mm.w, ps.mm.h) ? 'mm' : 'px',
             mm: ps.unit === 'mm' && ps.mm && U.validSize('mm', ps.mm.w, ps.mm.h) ? { w: ps.mm.w, h: ps.mm.h } : null }
           : { width: d.width, height: d.height, dpi, unit: mm ? 'mm' : 'px', mm: mm ? { ...mm } : null };
-        if (!raw || typeof raw !== 'object') return { ...blankPage(), title, size };
+        const zm = mmOf(size), margins = p && p.margins ? U.cleanMargins(p.margins, zm.w, zm.h) : null;
+        if (!raw || typeof raw !== 'object') return { ...blankPage(), title, size, margins };
         const c = {};
         for (const key of ['version', 'objects', 'background', 'backgroundImage', 'overlay', 'overlayImage', 'clipPath']) {
           if (Object.hasOwn(raw, key)) c[key] = raw[key];
@@ -1741,7 +1761,7 @@
             object.source = null;
           }
         });
-        return { ...blankPage(), json: JSON.stringify(c), title, size };
+        return { ...blankPage(), json: JSON.stringify(c), title, size, margins };
       }) };
     if (!doc.pages.length) doc.pages.push({ ...blankPage(), size: curSize() });
     cur = 0;
@@ -2185,12 +2205,52 @@
     $('#sheetNow').textContent = `Página ${cur + 1} de ${doc.pages.length}: ` + (doc.unit === 'mm' ? `${docSizeLabel()} · ${doc.dpi} dpi` : `${W()} × ${H()} px`) + (mixedSizes() ? ' · as páginas têm tamanhos diferentes' : '');
     $('#resizeScopeRow').classList.toggle('hidden', doc.pages.length < 2);
     $('#resizeScope').querySelectorAll('button').forEach(x => x.classList.toggle('on', x.dataset.s === 'cur'));
+    setMarginsUI(doc.pages[cur].margins);
     $('#resizeModal').classList.remove('hidden');
   }
+  // ---------- margens (como no Word: Esquema › Margens) ----------
+  const mIds = { top: '#mTop', bottom: '#mBottom', left: '#mLeft', right: '#mRight', gutter: '#mGutter' };
+  function presetIcon(m) {
+    const k = 26 / 210, kh = 34 / 297; // proporção de um A4
+    return `<span class="mp-ic">${m && U.hasMargins(m) ? `<i style="left:${(m.left + m.gutter) * k}px;right:${m.right * k}px;top:${m.top * kh}px;bottom:${m.bottom * kh}px"></i>` : ''}</span>`;
+  }
+  (function buildMarginPresets() {
+    const box = $('#marginPresets');
+    [...U.MARGIN_PRESETS, { id: 'custom', name: 'Personalizadas' }].forEach(p => {
+      const b = el('button', '', presetIcon(p.m) + p.name);
+      b.type = 'button'; b.dataset.p = p.id;
+      b.onclick = () => { if (p.m) setMarginsUI(p.m); else { markPreset('custom'); $('#mTop').focus(); } };
+      box.appendChild(b);
+    });
+  })();
+  const markPreset = id => $$('#marginPresets button').forEach(b => b.classList.toggle('on', b.dataset.p === id));
+  function readMarginsUI() {
+    const o = { gutterPos: $('#mGutterPos').value, mirror: $('#mMirror').checked };
+    for (const [k, sel] of Object.entries(mIds)) o[k] = parseFloat(String($(sel).value).replace(',', '.')) || 0;
+    return o;
+  }
+  function syncMarginLabels() {
+    const mir = $('#mMirror').checked;
+    $('#mLeftLbl').textContent = mir ? 'Interior' : 'Esquerda';
+    $('#mRightLbl').textContent = mir ? 'Exterior' : 'Direita';
+    $('#mGutterPos').disabled = mir;
+    if (mir) $('#mGutterPos').value = 'left';
+  }
+  function setMarginsUI(m) {
+    const z = m || U.noMargins();
+    for (const [k, sel] of Object.entries(mIds)) $(sel).value = z[k] || 0;
+    $('#mGutterPos').value = z.gutterPos === 'top' ? 'top' : 'left';
+    $('#mMirror').checked = !!z.mirror;
+    syncMarginLabels();
+    markPreset(U.marginPresetId(z));
+  }
+  [...Object.values(mIds), '#mGutterPos', '#mMirror'].forEach(sel => $(sel).addEventListener('input', () => { syncMarginLabels(); markPreset(U.marginPresetId(readMarginsUI())); }));
   function doResize() {
     const r = sheetPanel && sheetPanel.read();
     if (!r) { toast($('#sheetPanel .size-err').textContent || 'Tamanho inválido'); return; }
     const { sz } = r, nw = sz.pxW, nh = sz.pxH;
+    const margins = U.hasMargins(readMarginsUI()) ? U.cleanMargins(readMarginsUI(), sz.mmW, sz.mmH) : null;
+    if (U.hasMargins(readMarginsUI()) && !margins) { toast('As margens não cabem nesta folha'); return; }
     if (cropCtx) finishCrop(true);
     flushCommitNow(); savePage();
     doc.pages[cur].size = curSize();
@@ -2216,6 +2276,7 @@
       }
       p.thumb = null; p.preview = null;
       p.size = { ...newSize, mm: newSize.mm ? { ...newSize.mm } : null };
+      p.margins = margins ? { ...margins } : null;
     });
     applyPageSize(cur);
     $('#resizeModal').classList.add('hidden');

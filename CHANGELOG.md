@@ -2,6 +2,14 @@
 
 Alterações do CANJA (antes JR Studio). Datas no formato AAAA-MM-DD.
 
+## [Por lançar]
+
+### Novo
+- **Margens ao estilo do Word** (Folha › Margens), com os mesmos nomes do Word em português: predefinições **Normal, Estreita, Moderada, Larga e Espelhada**, ou **Personalizadas** com Superior, Inferior, Esquerda, Direita, **Medianiz** e Posição da medianiz.
+  - **Margens simétricas** para frente e verso: Esquerda/Direita passam a Interior/Exterior e trocam nas páginas pares.
+  - Aparecem como guias tracejadas no ecrã, com a medianiz sombreada. Não são impressas nem exportadas.
+  - Aplicam-se a esta página ou a todas, ficam gravadas no ficheiro `.canja`, e as páginas novas ou duplicadas herdam-nas.
+
 ## [1.2.0] — 2026-12-09
 
 ### Novo

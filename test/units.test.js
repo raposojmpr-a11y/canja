@@ -68,3 +68,20 @@ test('normas pela tabela da HP: cinco grupos, cada um com tamanhos', () => {
   assert.equal(U.NORMS.find(n => n.name === 'JIS B0').w, 1030);
   assert.equal(U.NORMS.find(n => n.name === 'ARCH E2').h, 965);
 });
+
+test('margens ao estilo do Word', () => {
+  const N = U.MARGIN_PRESETS.find(p => p.id === 'normal').m;
+  assert.deepEqual(U.marginBox(N, 210, 297, 1), { x: 30, y: 25, w: 150, h: 247, left: 30, right: 30, top: 25, bottom: 25 });
+  const E = U.MARGIN_PRESETS.find(p => p.id === 'mirrored').m;
+  assert.equal(U.marginBox(E, 210, 297, 1).left, 31.8);   // ímpar: interior à esquerda
+  assert.equal(U.marginBox(E, 210, 297, 2).right, 31.8);  // par: interior à direita
+  const g = { ...N, gutter: 10 };
+  assert.equal(U.marginBox(g, 210, 297).left, 40);
+  assert.equal(U.marginBox({ ...g, gutterPos: 'top' }, 210, 297).top, 35);
+  assert.equal(U.marginPresetId(N), 'normal');
+  assert.equal(U.marginPresetId({ ...N, top: 20 }), 'custom');
+  assert.equal(U.marginPresetId(U.noMargins()), 'none');
+  assert.equal(U.cleanMargins({ ...N, left: 120, right: 100 }, 210, 297), null); // não cabe
+  assert.equal(U.cleanMargins({ ...N, top: -1 }, 210, 297), null);
+  assert.ok(U.cleanMargins(N, 210, 297));
+});

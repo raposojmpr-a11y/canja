@@ -19,6 +19,7 @@ Estado (09/12/2026): **fase 1 feita e publicada** (versão 1.2.0). Histórico da
 - [x] Versão web no GitHub Pages (https://raposojmpr-a11y.github.io/canja/).
 
 ### ⏳ Por fazer (fase 2)
+- [x] ✅ Margens ao estilo do Word (guias no ecrã, simétricas, medianiz).
 - [ ] Sangria e marcas de corte (as opções já aparecem no menu, desativadas).
 - [ ] Mosaico para folhas acima de 16 000 px (hoje baixa-se o dpi).
 - [ ] Abrir um DXF exportado no LibreCAD e no SketchUp e confirmar.
