@@ -25,6 +25,7 @@
         <button type="button" data-view="start" aria-controls="homeWelcome" aria-current="page" aria-label="Início" title="Início"><i data-ic="home" aria-hidden="true"></i><span>Início</span></button>
         <button type="button" data-view="projects" aria-controls="homeProjects" aria-label="Projetos" title="Projetos"><i data-ic="folder-open" aria-hidden="true"></i><span>Projetos</span></button>
         <button type="button" data-view="templates" aria-controls="homeTemplates" aria-label="Modelos" title="Modelos"><i data-ic="layout-grid" aria-hidden="true"></i><span>Modelos</span></button>
+        <button type="button" class="hidden" id="btnHomeAi" aria-haspopup="dialog" aria-label="Ligar IA" title="Ligar IA"><i data-ic="sparkles" aria-hidden="true"></i><span>Ligar IA</span></button>
       </nav>
     </aside>
     <main class="home-body" id="homeContent">
@@ -95,6 +96,7 @@
     <div class="spacer"></div>
     <input id="docName" class="doc-name" value="Design sem título" spellcheck="false" title="Nome do design">
     <button class="tb-btn" id="btnPresent"><i data-ic="player-play"></i>Apresentar</button>
+    <button type="button" class="tb-btn hidden" id="btnEditorAi" aria-haspopup="dialog"><i data-ic="sparkles" aria-hidden="true"></i>Ligar IA</button>
     <div class="dropdown">
       <button class="tb-cta" id="btnExport"><i data-ic="download"></i>Transferir</button>
       <div class="menu export-menu hidden" id="exportMenu">
@@ -393,6 +395,22 @@
 
 <div id="toast" class="toast hidden"></div>
 
+<dialog id="aiDialog" class="ai-dialog" aria-labelledby="aiTitle">
+  <div class="ai-heading">
+    <h2 id="aiTitle">Ligar IA</h2>
+    <form method="dialog"><button class="sq" aria-label="Fechar"><i data-ic="x" aria-hidden="true"></i></button></form>
+  </div>
+  <p id="aiStatus" role="status"></p>
+  <div class="ai-clients" id="aiClients">
+    <button type="button" class="btn" data-ai="vscode">Abrir VS Code</button>
+    <button type="button" class="btn" data-ai="cursor">Abrir Cursor</button>
+    <button type="button" class="btn" data-ai="claude">Copiar comando Claude Code</button>
+    <button type="button" class="btn" data-ai="codex">Copiar configuração Codex</button>
+    <button type="button" class="btn" data-ai="config">Copiar configuração HTTP</button>
+  </div>
+  <p class="muted small">As apps ligadas podem ler e alterar o design aberto. Guarda o design antes de criar ou abrir outro.</p>
+  <button type="button" class="btn" id="btnAiToggle">Desligar IA</button>
+</dialog>
 <script src="vendor/fabric.min.js"></script>
 <script src="vendor/jspdf.umd.min.js"></script>
 <script src="vendor/svg2pdf.umd.min.js"></script>

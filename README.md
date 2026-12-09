@@ -42,6 +42,14 @@ Para criar uma release com os instaladores: `git tag v1.0.0 && git push --tags`.
 - Para abrir um PDF exportado do Canva, escolhe **Abrir ficheiro** e seleciona o PDF. Cada página é importada como fundo, sobre o qual podes acrescentar elementos.
 - Podes abrir um SVG como design ou arrastá-lo para um design aberto. As formas vetoriais suportadas pelo Fabric.js ficam disponíveis para edição.
 
+## Ligar apps de IA
+
+Na aplicação instalada, clica em **Ligar IA** no início ou no editor. O botão ativa o servidor MCP local. Escolhe **Abrir VS Code** ou **Abrir Cursor** e confirma a instalação se o cliente pedir. Para o **Claude Code**, copia o comando e executa-o no terminal. Para o **Codex**, copia o bloco para o `config.toml` e reabre a sessão. Outros clientes locais podem usar **Copiar configuração HTTP**.
+
+O servidor fica disponível no mesmo computador enquanto a CANJA estiver aberta e a ligação ativa. A configuração contém a chave de acesso, que deve ficar no cliente local. Podes usar **Desligar IA** a qualquer momento. A edição web do GitHub Pages não serve esta ligação local.
+
+As ferramentas MCP permitem consultar, criar e editar designs, acrescentar texto, formas, ícones e molduras, aplicar modelos, gerir páginas e elementos, desfazer e refazer, guardar e exportar. A CANJA apresenta os seus diálogos habituais para escolher um ficheiro ou pasta.
+
 ## Desenvolvimento
 ```
 npm install

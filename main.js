@@ -1,6 +1,7 @@
 const { app, BrowserWindow, ipcMain, dialog, shell, net } = require('electron');
 const path = require('path');
 const fs = require('fs');
+const { configureAiBridge } = require('./mcp/electron');
 
 let win;
 let pendingOpen = null;
@@ -42,6 +43,7 @@ const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
   app.quit();
 } else {
+  configureAiBridge(() => win);
   app.on('second-instance', (_e, argv) => {
     const f = fileFromArgv(argv);
     if (win) {

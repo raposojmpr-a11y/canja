@@ -15,5 +15,13 @@ contextBridge.exposeInMainWorld('native', {
   readPdfFont: rel => ipcRenderer.invoke('read-pdf-font', rel),
   fetchJSON: url => ipcRenderer.invoke('fetch-json', url),
   fetchDataURL: url => ipcRenderer.invoke('fetch-data-url', url),
+  aiStart: () => ipcRenderer.invoke('mcp-start'),
+  aiStop: () => ipcRenderer.invoke('mcp-stop'),
+  aiConnect: target => ipcRenderer.invoke('mcp-connect', target),
+  aiPickImages: () => ipcRenderer.invoke('mcp-pick-images'),
+  onAiRequest: handler => ipcRenderer.on('mcp-editor-request', async (_event, { id, name, args }) => {
+    try { ipcRenderer.send('mcp-editor-result', id, null, await handler(name, args)); }
+    catch (error) { ipcRenderer.send('mcp-editor-result', id, error.message); }
+  }),
   onOpenPath: cb => ipcRenderer.on('open-path', (_e, p) => cb(p))
 });

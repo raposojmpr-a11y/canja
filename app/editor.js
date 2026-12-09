@@ -233,7 +233,7 @@
     doc.pages[0].size = curSize();
     doc.pages[0].json = initialPage;
     cur = 0;
-    openEditor();
+    return openEditor();
   }
   const blankPage = () => ({ json: null, thumb: null, title: '', preview: null, previewZoom: 0 });
 
@@ -625,17 +625,19 @@
 
   function addIcon(ic, at) {
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" ${ic.s === 'f' ? 'fill="#0e1318" stroke="none"' : 'fill="none" stroke="#0e1318" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"'}>${ic.d}</svg>`;
-    fabric.loadSVGFromString(svg, (objs, opts) => {
+    const page = doc.pages[cur];
+    return new Promise(resolve => fabric.loadSVGFromString(svg, (objs, opts) => {
+      if (doc?.pages[cur] !== page) { resolve(null); return; }
       objs = objs.filter(o => !(o.type === 'path' && o.stroke === 'none' && (!o.fill || o.fill === 'none')));
       const g = fabric.util.groupSVGElements(objs, opts);
       g.set({ isIcon: true, name: 'Ícone ' + ic.n.replace(/-/g, ' ') });
       g.scaleToWidth(Math.min(W(), H()) * 0.22);
-      place(g, at);
-    });
+      resolve(place(g, at));
+    }));
   }
   function addEmoji(e) {
     const t = new fabric.Textbox(e, { fontSize: 200 * S(), fontFamily: 'Segoe UI Emoji', width: 260 * S(), textAlign: 'center', name: 'Emoji ' + e });
-    place(t);
+    return place(t);
   }
 
   function downscale(dataURL) {
@@ -656,13 +658,15 @@
   const readFile = f => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(f); });
 
   function addImage(url, at, name, target) {
-    fabric.Image.fromURL(url, img => {
-      if (!img || !img.width) { toast('Não foi possível abrir a imagem'); return; }
-      if (target && isImage(target) && target.frameShape) { replaceFrameImage(target, img.getElement()); return; }
+    const page = doc.pages[cur];
+    return new Promise(resolve => fabric.Image.fromURL(url, img => {
+      if (doc?.pages[cur] !== page) { resolve(null); return; }
+      if (!img || !img.width) { toast('Não foi possível abrir a imagem'); resolve(null); return; }
+      if (target && isImage(target) && target.frameShape) { replaceFrameImage(target, img.getElement()); resolve(target); return; }
       const k = Math.min(W() * 0.6 / img.width, H() * 0.6 / img.height, 1);
       img.set({ scaleX: k, scaleY: k, name: name || 'Imagem' });
-      place(img, at);
-    }, { crossOrigin: 'anonymous' });
+      resolve(place(img, at));
+    }, { crossOrigin: 'anonymous' }));
   }
   function svgObjects(text) {
     const svg = new DOMParser().parseFromString(text, 'image/svg+xml').documentElement;
@@ -676,22 +680,32 @@
       (objects, options) => resolve({ objects, options })));
   }
   async function addSVGFile(text, at) {
+    const page = doc.pages[cur];
     const { objects, options } = await svgObjects(text);
+    if (doc?.pages[cur] !== page) return;
     if (!objects?.length) { toast('SVG sem elementos'); return; }
     const group = fabric.util.groupSVGElements(objects, options);
     group.set({ name: 'Gráfico SVG' });
     group.scaleToWidth(Math.min(W(), H()) * 0.5);
-    place(group, at);
+    return place(group, at);
   }
   async function importFiles(files, at, target) {
+    const page = doc.pages[cur];
     for (const f of files) {
+      if (doc?.pages[cur] !== page) return;
       if (/\.(canja|jrstudio|pdf)$/i.test(f.name)) { await openBrowserFile(f); return; }
-      if (f.type === 'image/svg+xml' || /\.svg$/i.test(f.name)) { addSVGFile(await f.text(), at); continue; }
+      if (f.type === 'image/svg+xml' || /\.svg$/i.test(f.name)) {
+        const svg = await f.text();
+        if (doc?.pages[cur] !== page) return;
+        await addSVGFile(svg, at);
+        continue;
+      }
       if (!f.type.startsWith('image/')) continue;
       const url = await downscale(await readFile(f));
+      if (doc?.pages[cur] !== page) return;
       doc.uploads.unshift(storeAsset(url)); if (doc.uploads.length > 60) doc.uploads.pop();
       renderUploads();
-      addImage(url, at, f.name.replace(/\.[^.]+$/, ''), target);
+      await addImage(url, at, f.name.replace(/\.[^.]+$/, ''), target);
     }
   }
 
@@ -723,14 +737,16 @@
   }
   function addFrame(fr) {
     const a = canvas.getActiveObject();
-    if (isImage(a)) { applyImageShape(a, fr.shape); return; }
-    fabric.Image.fromURL(placeholderURL(), img => {
+    if (isImage(a)) { applyImageShape(a, fr.shape); return Promise.resolve(a); }
+    const page = doc.pages[cur];
+    return new Promise(resolve => fabric.Image.fromURL(placeholderURL(), img => {
+      if (!img || doc?.pages[cur] !== page) { resolve(null); return; }
       const sz = Math.min(W(), H()) * 0.45;
       img.set({ scaleX: sz / 600, scaleY: sz / 600, name: 'Moldura ' + fr.name });
       img.frameShape = fr.shape;
       img.clipPath = fr.shape !== 'rect' ? frameClip(fr.shape, 600, 600) : null;
-      place(img);
-    });
+      resolve(place(img));
+    }));
   }
   function replaceFrameImage(target, element) {
     const fw = target.getScaledWidth(), fh = target.getScaledHeight();
@@ -841,7 +857,7 @@
     flushCommitNow();
     if (state) undoStack.push(state);
     redoStack = [];
-    loadJSON(templateJSON(t), () => { savePage(); afterChange(); updateBgDot(); toast('Modelo aplicado — Ctrl+Z para desfazer'); });
+    return loadJSON(templateJSON(t), () => { savePage(); afterChange(); updateBgDot(); toast('Modelo aplicado — Ctrl+Z para desfazer'); });
   }
   async function renderPage(json, render) {
     await ensureFonts(json);
@@ -1526,15 +1542,21 @@
   }
   function cloneActive(cb) { const a = canvas.getActiveObject(); if (a) a.clone(c => cb(c), EXTRA.concat(['curve', 'filterPreset', 'adjust'])); }
   function pasteClone(src, offset = 20) {
-    src.clone(c => {
+    const page = doc.pages[cur];
+    return new Promise(resolve => src.clone(c => {
+      if (doc?.pages[cur] !== page) { resolve(null); return; }
       canvas.discardActiveObject();
       c.set({ left: c.left + offset, top: c.top + offset, evented: true });
       if (c.type === 'activeSelection') { c.canvas = canvas; c.forEachObject(o => { o.set({ id: uid() }); canvas.add(o); }); c.setCoords(); }
       else { c.set({ id: uid() }); canvas.add(c); }
       canvas.setActiveObject(c); canvas.requestRenderAll();
-    }, EXTRA.concat(['curve', 'filterPreset', 'adjust']));
+      resolve(c);
+    }, EXTRA.concat(['curve', 'filterPreset', 'adjust'])));
   }
-  function duplicate() { cloneActive(c => pasteClone(c)); }
+  function duplicate() {
+    const selected = canvas.getActiveObject();
+    return selected ? pasteClone(selected) : Promise.resolve(null);
+  }
   const STYLE_PROPS = ['fill', 'stroke', 'strokeWidth', 'strokeDashArray', 'opacity', 'shadow', 'fontFamily', 'fontWeight', 'fontStyle', 'underline',
     'linethrough', 'charSpacing', 'lineHeight', 'textAlign', 'backgroundColor', 'paintFirst', 'effect'];
   function copyStyle() { const o = selObjs()[0]; if (!o) return; styleClip = {}; STYLE_PROPS.forEach(p => { if (o[p] !== undefined) styleClip[p] = o[p] && o[p].toObject ? o[p].toObject() : o[p]; }); if (isText(o)) styleClip.fontSize = o.fontSize * o.scaleY; toast('Estilo copiado'); }
@@ -1709,15 +1731,19 @@
   function serialize() { return JSON.stringify(designPayload()); }
   async function saveDesign(saveAs) {
     if (cropCtx) finishCrop(true);
+    const saving = doc;
     const data = serialize();
     const r = native
       ? await native.save({ defaultName: safeName(doc.name) + '.canja', filters: [{ name: 'Design CANJA', extensions: ['canja'] }], data, filePath: saveAs ? null : doc.filePath })
       : await saveOut({ name: safeName(doc.name) + '.canja', data, mime: 'application/json' });
     if (r) {
-      if (native) { doc.filePath = r; scheduleAutosave(); }
+      if (native) saving.filePath = r;
+      if (doc !== saving) return r;
+      if (native) scheduleAutosave();
       $('#saveState').textContent = 'Guardado';
       toast('Design guardado');
     }
+    return r;
   }
   function openFromText(text, filePath) {
     let d;
@@ -1958,8 +1984,9 @@
         const r = await saveOut({ name: base + '.pdf', filters: [{ name: 'PDF', extensions: ['pdf'] }], data, encoding: 'binary', mime: 'application/pdf' });
         const how = vector ? ' · vetorial' + (rasterized ? ` (${rasterized} efeito(s) como imagem)` : '') + (fellBack ? ` · ${fellBack} página(s) como imagem` : '') : '';
         if (r) toast(`PDF exportado · ${outLabel()}` + how + (vector ? '' : reduction), 6000);
+        return Boolean(r);
       } else if (kind === 'dxf') {
-        await exportDxf(list, base, total);
+        return await exportDxf(list, base, total);
       } else {
         const multiple = list.length > 1;
         const folder = native && multiple ? await native.chooseFolder() : null;
@@ -1981,9 +2008,11 @@
           } else {
             const r = await saveOut({ name, filters: [{ name: kind.toUpperCase(), extensions: [kind] }], data, encoding, mime });
             if (r) toast('Transferido: ' + name + reduction, 5000);
+            return Boolean(r);
           }
         }
         if (multiple) toast(`${list.length} páginas transferidas` + reduction, 5000);
+        return true;
       }
     } catch (e) { console.error(e); toast('Erro ao exportar: ' + e.message, 5000); }
   }
@@ -2191,6 +2220,7 @@
       }
     }
     toast(`DXF exportado · ${outLabel()}${fitted ? '' : ' · 1:1 em mm'}` + (skippedAll ? ` · ${skippedAll} imagem(ns) não exportada(s)` : ''), 6000);
+    return true;
   }
   window.__dxfEntities = json => renderPage(json, sc => dxfEntities(sc));
 
@@ -2265,14 +2295,16 @@
   function doResize() {
     const r = sheetPanel && sheetPanel.read();
     if (!r) { toast($('#sheetPanel .size-err').textContent || 'Tamanho inválido'); return; }
-    const { sz } = r, nw = sz.pxW, nh = sz.pxH;
+    const { sz } = r;
     const margins = U.hasMargins(readMarginsUI()) ? U.cleanMargins(readMarginsUI(), sz.mmW, sz.mmH) : null;
     if (U.hasMargins(readMarginsUI()) && !margins) { toast('As margens não cabem nesta folha'); return; }
+    resizeDesign(sz, margins, $('#resizeScale').checked, $('#resizeScope [data-s="all"]').classList.contains('on'));
+  }
+  function resizeDesign(sz, margins, scaleContent, all) {
+    const nw = sz.pxW, nh = sz.pxH;
     if (cropCtx) finishCrop(true);
     flushCommitNow(); savePage();
     doc.pages[cur].size = curSize();
-    const scaleContent = $('#resizeScale').checked;
-    const all = $('#resizeScope [data-s="all"]').classList.contains('on');
     const newSize = { width: nw, height: nh, dpi: sz.dpi, unit: sz.unit, mm: sz.unit === 'mm' ? { w: sz.mmW, h: sz.mmH } : null };
     doc.pages.forEach((p, i) => {
       if (!all && i !== cur) return;
@@ -2299,7 +2331,7 @@
     $('#resizeModal').classList.add('hidden');
     tplKey = '';
     state = doc.pages[cur].json;
-    gotoPage(cur, () => { fit(); renderTemplateThumbs(); scheduleAutosave(); toast((all ? 'Todas as páginas: ' : `Página ${cur + 1}: `) + sizeLabelOf(newSize)); });
+    return gotoPage(cur, () => { fit(); renderTemplateThumbs(); scheduleAutosave(); toast((all ? 'Todas as páginas: ' : `Página ${cur + 1}: `) + sizeLabelOf(newSize)); });
   }
   $('#resizeScope').querySelectorAll('button').forEach(b => b.onclick = () =>
     $('#resizeScope').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)));
@@ -2427,7 +2459,7 @@
     $('#docName').value = doc.name;
     undoStack = []; redoStack = []; tplKey = '';
     fit(); renderUploads(); renderTemplateThumbs();
-    loadJSON(doc.pages[cur].json, () => {
+    return loadJSON(doc.pages[cur].json, () => {
       savePage();
       updateUndoButtons(); updateCtx(); refreshLayers(); updateBgDot();
       $('#saveState').textContent = fromFile ? 'Aberto' : '';
@@ -2679,6 +2711,311 @@
     $(templates ? '#homeTemplatesEmpty' : '#homePresetsEmpty').classList.toggle('hidden', matches > 0);
   }
 
+  // ---------- ligação MCP ----------
+  function activeAiDesign() {
+    return doc && !$('#editor').classList.contains('hidden') ? doc : null;
+  }
+
+  function flushAiEdit() {
+    commit();
+    flushCommitNow();
+    canvas.requestRenderAll();
+  }
+
+  const aiLegacyIds = new WeakMap();
+  function aiIdentifier(o) {
+    if (o.id) return o.id;
+    if (!aiLegacyIds.has(o)) aiLegacyIds.set(o, uid());
+    return aiLegacyIds.get(o);
+  }
+
+  function aiElement(o) {
+    return { id: aiIdentifier(o), tipo: o.type, nome: o.name, texto: isText(o) ? o.text : undefined,
+      fonte: o.fontFamily, tamanhoTexto: o.fontSize, cor: hex(o.fill), contorno: hex(o.stroke),
+      x: o.left, y: o.top, largura: o.getScaledWidth(), altura: o.getScaledHeight(),
+      rotacao: o.angle, opacidade: o.opacity, visivel: o.visible, bloqueado: Boolean(o.locked) };
+  }
+
+  function aiReadDesign({ inicio = 0, limite = 50 } = {}) {
+    if (!activeAiDesign()) return { aberto: false };
+    const objects = userObjects();
+    return {
+      aberto: true, nome: doc.name, paginaAtiva: cur + 1, totalElementos: objects.length,
+      paginas: doc.pages.map((p, i) => ({ pagina: i + 1, nome: p.title || '', tamanho: sizeOf(p), margens: p.margins })),
+      fundo: hex(canvas.getObjects().find(o => o.isBg)?.fill),
+      selecao: selObjs().filter(o => objects.includes(o)).map(aiIdentifier),
+      elementos: objects.slice(inicio, inicio + limite).map(aiElement)
+    };
+  }
+
+  function aiResources(tipo) {
+    switch (tipo) {
+      case 'modelos': return D.templates;
+      case 'formatos': return D.presets;
+      case 'formas': return [...D.shapes, ...D.lines];
+      case 'molduras': return D.frames;
+      case 'icones': return window.TABLER || [];
+      case 'fontes': return [...new Set([...D.bundled.map(f => f.family), ...D.systemFonts])];
+      case 'cores': return D.colors;
+    }
+  }
+
+  function aiResourceName(value) { return typeof value === 'string' ? value : value.name || value.n; }
+
+  function findAiResource(tipo, name) {
+    const value = aiResources(tipo).find(item => norm(aiResourceName(item)) === norm(name));
+    if (!value) throw new Error('Recurso desconhecido. Consulta listar_recursos.');
+    return value;
+  }
+
+  async function aiStyleElement(o, args) {
+    if (o.locked && args.bloqueado !== false) throw new Error('O elemento está bloqueado.');
+    await prepareAiFont(args, o);
+    if (!activeAiDesign() || !userObjects().includes(o)) throw new Error('A página ativa mudou.');
+    applyAiStyle(o, args);
+    flushAiEdit();
+    return aiElement(o);
+  }
+
+  function prepareAiFont(args, o) {
+    const font = args.fonte ? findAiResource('fontes', args.fonte) : o?.fontFamily || DEFAULT_FONT;
+    return loadFont(font, args.negrito === undefined ? o?.fontWeight || 400 : args.negrito ? 700 : 400,
+      args.italico === undefined ? o?.fontStyle || 'normal' : args.italico ? 'italic' : 'normal');
+  }
+
+  function applyAiStyle(o, a) {
+    const props = {};
+    for (const [key, prop] of Object.entries({
+      x: 'left', y: 'top', rotacao: 'angle', opacidade: 'opacity', contorno: 'stroke',
+      espessura: 'strokeWidth', visivel: 'visible'
+    })) if (a[key] !== undefined) props[prop] = a[key];
+    if (a.cor !== undefined) props[isLineish(o) ? 'stroke' : 'fill'] = a.cor;
+    if (isText(o)) {
+      if (a.texto !== undefined) props.text = a.texto;
+      if (a.fonte !== undefined) props.fontFamily = findAiResource('fontes', a.fonte);
+      if (a.tamanhoTexto !== undefined) props.fontSize = a.tamanhoTexto;
+      if (a.negrito !== undefined) props.fontWeight = a.negrito ? 700 : 400;
+      if (a.italico !== undefined) props.fontStyle = a.italico ? 'italic' : 'normal';
+      if (a.alinhamento) props.textAlign = { esquerda: 'left', centro: 'center', direita: 'right', justificado: 'justify' }[a.alinhamento];
+    }
+    o.set(props);
+    if (isText(o)) {
+      if (a.efeito) applyEffect(o, {
+        nenhum: 'none', sombra: 'shadow', elevar: 'lift', contorno: 'outline', oco: 'hollow',
+        neon: 'neon', fundo: 'background', falha: 'glitch', eco: 'echo'
+      }[a.efeito]);
+      o.initDimensions();
+    }
+    if (a.largura && o.getScaledWidth()) o.set('scaleX', o.scaleX * a.largura / o.getScaledWidth());
+    if (a.altura && o.getScaledHeight()) o.set('scaleY', o.scaleY * a.altura / o.getScaledHeight());
+    if (a.bloqueado !== undefined) applyLock(o, a.bloqueado);
+    o.setCoords();
+  }
+
+  const aiActions = {
+    ler_design: aiReadDesign,
+    listar_recursos({ tipo, pesquisa = '' }) {
+      const q = norm(pesquisa);
+      const items = aiResources(tipo).filter(item => norm(aiResourceName(item) + ' ' + (item.tags || item.t || item.cat || '')).includes(q));
+      return { total: items.length, recursos: items.slice(0, 100).map(item => {
+        if (tipo === 'formatos') return { nome: item.name, largura: item.w, altura: item.h, categoria: item.cat };
+        return aiResourceName(item);
+      }) };
+    },
+    async criar_design(a) {
+      const preset = a.formato && findAiResource('formatos', a.formato);
+      const model = a.modelo && findAiResource('modelos', a.modelo);
+      const width = a.largura ?? preset?.w ?? 1080, height = a.altura ?? preset?.h ?? 1080;
+      const unit = a.unidade || 'px';
+      if (preset && (a.largura || a.altura || unit !== 'px')) throw new Error('Escolhe um formato ou um tamanho personalizado.');
+      if (!U.validSize(unit, width, height)) throw new Error('O tamanho está fora dos limites da CANJA.');
+      const size = U.sheet(unit, width, height, a.dpi || (unit === 'mm' ? U.DEFAULT_DPI.mm : printPreset(preset) ? 300 : 96));
+      if (activeAiDesign()) { flushCommitNow(); savePage(); }
+      await newDoc(size.pxW, size.pxH, a.nome || model?.name || preset?.name, size.dpi, size,
+        model ? templateJSON(model, size.pxW, size.pxH) : null);
+      return aiReadDesign();
+    },
+    configurar_design({ nome, fundo, margens }) {
+      const mm = docMm(), validMargins = margens && U.cleanMargins(margens, mm.w, mm.h);
+      if (margens && !validMargins) throw new Error('As margens não cabem na folha.');
+      if (nome) { doc.name = nome; $('#docName').value = nome; }
+      if (fundo) setBgFill(fundo);
+      if (validMargins) { doc.pages[cur].margins = validMargins; buildPages(); }
+      flushAiEdit();
+      scheduleAutosave();
+      return aiReadDesign();
+    },
+    async redimensionar_folha(a) {
+      if (!U.validSize(a.unidade, a.largura, a.altura)) throw new Error('O tamanho está fora dos limites da CANJA.');
+      const size = U.sheet(a.unidade, a.largura, a.altura, a.dpi || doc.dpi);
+      const oldMargins = doc.pages[cur].margins;
+      const margins = oldMargins && U.cleanMargins(oldMargins, size.mmW, size.mmH);
+      if (oldMargins && !margins) throw new Error('As margens atuais não cabem na nova folha.');
+      await resizeDesign(size, margins, Boolean(a.ajustarConteudo), Boolean(a.todas));
+      return aiReadDesign();
+    },
+    async gerir_pagina({ acao, pagina = cur + 1, nome }) {
+      const i = pagina - 1;
+      if (!doc.pages[i]) throw new Error('A página indicada não existe.');
+      if (acao === 'eliminar' && doc.pages.length === 1) throw new Error('O design precisa de pelo menos uma página.');
+      if (acao === 'selecionar') await gotoPage(i);
+      else if (acao === 'renomear') {
+        if (!nome) throw new Error('Indica o nome da página.');
+        doc.pages[i].title = nome;
+        buildPages();
+        scheduleAutosave();
+      } else {
+        pageAction({ adicionar: 'add', duplicar: 'dup', subir: 'up', descer: 'down', eliminar: 'del' }[acao], i);
+        await loadQueue;
+      }
+      return aiReadDesign();
+    },
+    async aplicar_modelo({ nome }) {
+      await applyTemplate(findAiResource('modelos', nome));
+      return aiReadDesign();
+    },
+    async adicionar_elemento(a) {
+      const page = doc.pages[cur];
+      await prepareAiFont(a);
+      if (activeAiDesign()?.pages[cur] !== page) throw new Error('A página ativa mudou.');
+      let o;
+      if (a.tipo === 'texto') {
+        o = place(new fabric.Textbox(a.texto ?? 'Texto', {
+          width: W() * 0.6, fontFamily: DEFAULT_FONT, fontSize: Math.max(12, 48 * S()), fill: '#0e1318'
+        }));
+      } else if (a.tipo === 'emoji') o = addEmoji(a.nome || '⭐');
+      else if (a.tipo === 'forma') o = addShape(findAiResource('formas', a.nome));
+      else if (a.tipo === 'icone') o = await addIcon(findAiResource('icones', a.nome));
+      else if (a.tipo === 'moldura') {
+        const frame = findAiResource('molduras', a.nome);
+        canvas.discardActiveObject();
+        o = await addFrame(frame);
+      }
+      if (!o || activeAiDesign()?.pages[cur] !== page) throw new Error('A página ativa mudou.');
+      applyAiStyle(o, a);
+      flushAiEdit();
+      return aiElement(o);
+    },
+    async editar_elemento(a) {
+      const o = userObjects().find(item => aiIdentifier(item) === a.id);
+      if (!o) throw new Error('O elemento indicado não está na página ativa.');
+      if (canvas.getActiveObject()?.type === 'activeSelection') canvas.discardActiveObject();
+      return aiStyleElement(o, a);
+    },
+    editar_imagem(a) {
+      const image = userObjects().find(o => aiIdentifier(o) === a.id);
+      if (!isImage(image) || image.locked) throw new Error('Escolhe uma imagem desbloqueada da página ativa.');
+      const shape = a.moldura && (norm(a.moldura) === 'original' ? 'none' : findAiResource('molduras', a.moldura).shape);
+      if (shape) applyImageShape(image, shape);
+      if (a.filtro !== undefined) image.filterPreset = a.filtro;
+      for (const [key, property] of Object.entries({ brilho: 'Brightness', contraste: 'Contrast', saturacao: 'Saturation', desfoque: 'Blur' })) {
+        if (a[key] !== undefined) image.adjust = { ...image.adjust, [property]: a[key] };
+      }
+      rebuildImageFilters(image);
+      if (a.definirComoFundo) setImageAsBg(image);
+      flushAiEdit();
+      if (a.abrirRecorte && !a.definirComoFundo) startCrop(image);
+      return aiElement(image);
+    },
+    async organizar_elementos({ acao, ids }) {
+      const available = new Map(userObjects().map(o => [aiIdentifier(o), o]));
+      const objects = [...new Set(ids)].map(id => available.get(id));
+      if (objects.some(o => !o)) throw new Error('Há elementos que não estão na página ativa.');
+      if (acao !== 'selecionar' && objects.some(o => o.locked)) throw new Error('Há elementos bloqueados.');
+      if (acao === 'agrupar' && objects.length < 2) throw new Error('Escolhe pelo menos dois elementos para agrupar.');
+      if (acao === 'desagrupar' && (objects.length !== 1 || objects[0].type !== 'group' || objects[0].isIcon)) {
+        throw new Error('Escolhe um grupo editável para desagrupar.');
+      }
+      canvas.discardActiveObject();
+      canvas.setActiveObject(objects.length === 1 ? objects[0] : new fabric.ActiveSelection(objects, { canvas }));
+      if (acao === 'eliminar') removeSelected();
+      else if (acao === 'duplicar') await duplicate();
+      else if (acao === 'agrupar' || acao === 'desagrupar') toggleGroup();
+      else if (acao !== 'selecionar') position({
+        frente: 'front', tras: 'back', avancar: 'forward', recuar: 'backward', esquerda: 'left', direita: 'right',
+        topo: 'top', base: 'bottom', centro_horizontal: 'hcenter', centro_vertical: 'vcenter',
+        distribuir_horizontal: 'distH', distribuir_vertical: 'distV'
+      }[acao]);
+      flushAiEdit();
+      updateCtx();
+      return aiReadDesign();
+    },
+    async gravar_design({ guardarComo }) {
+      return { guardado: Boolean(await saveDesign(Boolean(guardarComo))) };
+    },
+    async exportar_design({ formato, paginas, escala, transparente }) {
+      return { exportado: Boolean(await exportAs(formato, paginas === 'atual' ? 'current' : 'all', escala, transparente)) };
+    },
+    async usar_canja({ acao }) {
+      const command = {
+        abrir_ficheiro: openDesign,
+        importar_imagem: async () => {
+          const currentPage = doc.pages[cur];
+          const images = await native.aiPickImages();
+          if (activeAiDesign()?.pages[cur] !== currentPage) throw new Error('A página ativa mudou.');
+          if (images.length) await importFiles(images.map(({ name, mime, data }) => new File([data], name, { type: mime })));
+        },
+        configurar_folha: openResize, apresentar: present, desfazer: undo, refazer: redo
+      }[acao];
+      await command();
+      await loadQueue;
+      return aiReadDesign();
+    }
+  };
+
+  function setupAi() {
+    if (!native?.aiStart) return;
+    const dialog = $('#aiDialog'), status = $('#aiStatus'), toggle = $('#btnAiToggle');
+    let active = false;
+    const buttons = $$('#aiClients button');
+    function showStatus(state) {
+      active = state.ativo;
+      buttons.forEach(button => { button.disabled = !active; });
+      toggle.textContent = active ? 'Desligar IA' : 'Ativar ligação';
+      status.textContent = active ? 'Ligação local ativa. Escolhe uma app de IA.' : 'Ligação desligada.';
+    }
+    async function changeLink(start) {
+      toggle.disabled = true;
+      buttons.forEach(button => { button.disabled = true; });
+      try { showStatus(await (start ? native.aiStart() : native.aiStop())); }
+      catch (error) {
+        showStatus({ ativo: active });
+        status.textContent = error.message.replace(/^Error invoking remote method '[^']+': Error: /, '');
+      } finally { toggle.disabled = false; }
+    }
+    for (const id of ['#btnHomeAi', '#btnEditorAi']) {
+      const button = $(id);
+      button.classList.remove('hidden');
+      button.onclick = () => { dialog.showModal(); changeLink(true); };
+    }
+    toggle.onclick = () => changeLink(!active);
+    for (const button of buttons) {
+      button.onclick = async () => {
+        try {
+          const target = button.dataset.ai;
+          await native.aiConnect(target);
+          status.textContent = {
+            vscode: 'Confirma a instalação no VS Code.',
+            cursor: 'Confirma a instalação no Cursor.',
+            claude: 'Comando copiado. Cola-o no terminal do Claude Code.',
+            codex: 'Configuração copiada. Cola-a no config.toml do Codex.',
+            config: 'Configuração copiada. Adiciona-a à tua app MCP.'
+          }[target];
+        } catch { status.textContent = 'Não foi possível abrir a app. Confirma que está instalada ou copia a configuração.'; }
+      };
+    }
+    native.onAiRequest(async (name, args) => {
+      if (!Object.hasOwn(aiActions, name)) throw new Error('Ação CANJA desconhecida.');
+      if (name !== 'listar_recursos') await loadQueue;
+      if (!['listar_recursos', 'ler_design', 'criar_design'].includes(name) &&
+          !(name === 'usar_canja' && args.acao === 'abrir_ficheiro') && !activeAiDesign()) {
+        throw new Error('Abre ou cria um design na CANJA primeiro.');
+      }
+      if (cropCtx) throw new Error('Termina o recorte no editor antes de usar a IA.');
+      return aiActions[name](args);
+    });
+  }
+
   $('#btnHome').onclick = showHome;
   $('#btnUndo').onclick = undo;
   $('#btnRedo').onclick = redo;
@@ -2695,7 +3032,7 @@
       shortcuts: () => $('#shortcutsModal').classList.remove('hidden') })[b.dataset.act]();
   };
 
-  setupHome(); setupPanels(); setupCtx();
+  setupHome(); setupPanels(); setupCtx(); setupAi();
   if (native) native.onOpenPath(async p => { const r = await native.readPath(p); openFromText(r.data, r.path); });
   (async () => {
     const pending = native ? await native.getPendingOpen() : null;
