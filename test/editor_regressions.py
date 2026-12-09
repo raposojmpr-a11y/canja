@@ -178,6 +178,35 @@ class EditorRegressions(unittest.TestCase):
         self.page.evaluate("__jr.undo()")
         self.assertEqual(self.object_ids(), ["legacy-1"])
 
+    def test_home_recent_shows_five_in_a_row_and_reorders_on_open(self):
+        self.start()
+        self.page.evaluate("""async () => {
+            for (let i = 1; i <= 7; i++) {
+                await __jr.openFromText(JSON.stringify({
+                    name: 'Design ' + i, width: 360, height: 240, pages: [null]
+                }));
+            }
+        }""")
+        self.page.locator("#btnHome").click()
+        recent = self.page.locator("#homeRecent")
+        cards = recent.locator("button.preset")
+        expect(recent.locator("h2")).to_have_text("Aberto recentemente")
+        expect(cards).to_have_text(["Design 7", "Design 6", "Design 5", "Design 4", "Design 3"])
+        self.assertEqual(len({card.bounding_box()["y"] for card in cards.all()}), 1)
+        if screenshot := os.environ.get("CANJA_RECENT_SCREENSHOT"):
+            self.page.screenshot(path=screenshot, animations="disabled")
+        cards.get_by_text("Design 4").click()
+        self.design_name_is("Design 4")
+        self.page.locator("#btnHome").click()
+        expect(cards).to_have_text(["Design 4", "Design 7", "Design 6", "Design 5", "Design 3"])
+
+        recent.get_by_role("button", name="Apagar Design 4").click()
+        self.page.locator("#forgetDialog").get_by_role("button", name="Cancelar").click()
+        expect(cards.first).to_have_text("Design 4")
+        recent.get_by_role("button", name="Apagar Design 4").click()
+        self.page.locator("#forgetDialog").get_by_role("button", name="Apagar").click()
+        expect(cards).to_have_text(["Design 7", "Design 6", "Design 5", "Design 3", "Design 2"])
+
     def test_desktop_save_cancel_keeps_design_and_legacy_requests_canja(self):
         self.page.add_init_script(NATIVE)
         self.start()

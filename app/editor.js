@@ -2619,7 +2619,8 @@
   }
   async function showHome() {
     const visit = ++homeVisit;
-    updateRecentDesign(null);
+    $('#homeRecent').classList.add('hidden');
+    $('#homeProjectsEmpty').classList.add('hidden');
     if (cropCtx) finishCrop(true);
     const saved = doc && saveAutosave();
     hideFloatbar(); closeSidepops(); closePopover();
@@ -2630,61 +2631,82 @@
       filterHome('');
     }
     await saved;
+    await loadRecentDesigns(visit);
+  }
+
+  async function loadRecentDesigns(visit) {
     const raw = await readAutosave();
-    if (visit !== homeVisit || $('#home').classList.contains('hidden')) return;
+    let latest = null;
     if (raw) {
       try {
-        const d = JSON.parse(raw);
-        const summary = projectHistory.projectSummary(d, native ? d.filePath : null);
-        const sizeText = d.unit === 'mm' && d.mm ? `${U.normFor(d.mm.w, d.mm.h) || ''} ${U.fmtMm(d.mm.w)} × ${U.fmtMm(d.mm.h)} mm`.trim() : `${d.width}×${d.height} px`;
-        $('#continueName').textContent = `${d.name} · ${sizeText} · ${d.pages.length} pág.`;
-        $('#continueThumb').src = summary.thumb;
-        const resume = $('#btnContinue'), remove = $('#btnForget'), ask = $('#forgetAsk');
-        const cancel = $('#forgetNo'), confirm = $('#forgetYes');
-        const setConfirmation = open => {
-          ask.classList.toggle('hidden', !open);
-          remove.disabled = resume.disabled = open;
-        };
-        resume.onclick = () => {
-          if (doc?.projectId !== summary.id) return openFromText(raw, native ? d.filePath || null : null, summary.id);
+        const design = JSON.parse(raw);
+        latest = { ...projectHistory.projectSummary(design, native ? design.filePath : null), design };
+      } catch (error) { console.warn('Projeto recente indisponível', error); }
+    }
+    const projects = await listDesignHistory().catch(error => {
+      console.warn('Histórico do projeto', error);
+      return [];
+    });
+    if (visit !== homeVisit || $('#home').classList.contains('hidden')) return;
+
+    const entries = latest ? [latest, ...projects.filter(entry => entry.id !== latest.id)] : projects;
+    const cards = $('#homeRecentCards');
+    cards.replaceChildren();
+    for (const entry of entries.slice(0, 5)) {
+      const item = el('div', 'recent-item');
+      const card = historyCard(entry, async () => {
+        if (doc?.projectId === entry.id) {
           $('#home').classList.add('hidden');
           $('#editor').classList.remove('hidden');
           fit();
-        };
-        setConfirmation(false);
-        remove.onclick = () => {
-          const warning = native && d.filePath ? 'O ficheiro vai para a Reciclagem.' : 'Esta ação não pode ser anulada.';
-          $('#forgetMessage').textContent = `Apagar "${d.name}"? ${warning}`;
-          setConfirmation(true);
-          cancel.focus();
-        };
-        cancel.onclick = () => {
-          setConfirmation(false);
-          remove.focus();
-        };
-        confirm.onclick = async () => {
-          const previousDoc = doc;
-          const home = $('#home');
-          home.inert = true;
-          const deleted = await deleteRecentDesign(raw, summary, d.savedAt);
-          home.inert = false;
-          if (!deleted) {
-            toast('Não foi possível apagar o projeto');
-            cancel.focus();
-            return;
-          }
-          if (doc === previousDoc) doc = null;
-          updateRecentDesign(false);
-          $(homeView === 'projects' ? '#btnOpenProjects' : '#btnOpenHome').focus();
-          toast('Projeto apagado');
-        };
-        updateRecentDesign(true);
-      } catch { updateRecentDesign(false); }
-    } else updateRecentDesign(false);
+          return;
+        }
+        const record = entry === latest
+          ? { raw, filePath: native ? latest.design.filePath || null : null }
+          : await readDesignHistory(entry.id);
+        if (visit !== homeVisit || $('#home').classList.contains('hidden') ||
+            !['start', 'projects'].includes(homeView)) return;
+        await openFromText(record.raw, record.filePath, entry.id);
+      });
+      item.appendChild(card);
+      if (entry === latest) {
+        const remove = el('button', 'recent-remove', '<i data-ic="x" aria-hidden="true"></i>');
+        remove.type = 'button';
+        remove.title = 'Apagar projeto';
+        remove.setAttribute('aria-label', `Apagar ${entry.name}`);
+        remove.onclick = () => confirmRecentDeletion(raw, latest, visit);
+        paintIcons(remove);
+        item.appendChild(remove);
+      }
+      cards.appendChild(item);
+    }
+    $('#homeRecent').classList.toggle('hidden', !entries.length);
+    $('#homeProjectsEmpty').classList.toggle('hidden', Boolean(entries.length));
   }
-  function updateRecentDesign(available) {
-    $('#continueBox').classList.toggle('hidden', !available);
-    $('#homeProjectsEmpty').classList.toggle('hidden', available !== false);
+
+  async function confirmRecentDeletion(raw, latest, visit) {
+    const dialog = $('#forgetDialog');
+    const warning = native && latest.design.filePath ? 'O ficheiro vai para a Reciclagem.' : 'Esta ação não pode ser anulada.';
+    $('#forgetMessage').textContent = `Apagar «${latest.name}»? ${warning}`;
+    dialog.returnValue = 'cancel';
+    const closed = new Promise(resolve => dialog.addEventListener('close', resolve, { once: true }));
+    dialog.showModal();
+    await closed;
+    if (dialog.returnValue !== 'delete') return;
+    const home = $('#home');
+    home.inert = true;
+    try {
+      if (!(await deleteRecentDesign(raw, latest, latest.design.savedAt))) {
+        toast('Não foi possível apagar o projeto');
+        return;
+      }
+      if (doc?.projectId === latest.id) doc = null;
+      await loadRecentDesigns(visit);
+    } finally { home.inert = false; }
+    if (visit === homeVisit && !$('#home').classList.contains('hidden')) {
+      ($('#homeRecentCards .preset') || $(homeView === 'projects' ? '#btnOpenProjects' : '#btnOpenHome')).focus();
+    }
+    toast('Projeto apagado');
   }
 
   let homeVisit = 0;
@@ -2692,6 +2714,42 @@
   let historyVersion = 0;
   let historyEntries = null;
   const historyDate = new Intl.DateTimeFormat('pt-PT', { dateStyle: 'long' });
+
+  async function listDesignHistory() {
+    const entries = native ? await native.historyList() : await webHistory.list();
+    return entries.sort((a, b) => b.savedAt - a.savedAt || a.name.localeCompare(b.name, 'pt-PT'));
+  }
+
+  async function readDesignHistory(id) {
+    const record = native ? await native.historyOpen(id) : { raw: await webHistory.read(id), filePath: null };
+    if (!record?.raw) throw new Error('Design indisponível');
+    return record;
+  }
+
+  function historyCard(entry, open) {
+    const card = el('button', 'preset history-project', '<div class="shape"></div><b></b>');
+    card.type = 'button';
+    card.querySelector('b').textContent = entry.name;
+    card.title = entry.name;
+    const shape = card.querySelector('.shape');
+    if (entry.thumb) {
+      const image = new Image();
+      image.alt = '';
+      image.loading = 'lazy';
+      image.src = entry.thumb;
+      shape.appendChild(image);
+    } else shape.innerHTML = '<i data-ic="file" aria-hidden="true"></i>';
+    paintIcons(card);
+    card.onclick = async () => {
+      card.disabled = true;
+      try { await open(); }
+      catch (error) {
+        console.warn('Histórico do projeto', error);
+        toast('Não foi possível abrir o design do histórico');
+      } finally { card.disabled = false; }
+    };
+    return card;
+  }
 
   function renderHistory(query) {
     if (!historyEntries) return;
@@ -2712,30 +2770,11 @@
         section.append(title, grid);
         groups.appendChild(section);
       }
-      const card = el('button', 'preset history-project', '<div class="shape"></div><b></b>');
-      card.type = 'button';
-      card.querySelector('b').textContent = entry.name;
-      const shape = card.querySelector('.shape');
-      if (entry.thumb) {
-        const image = new Image();
-        image.alt = '';
-        image.loading = 'lazy';
-        image.src = entry.thumb;
-        shape.appendChild(image);
-      } else shape.innerHTML = '<i data-ic="file" aria-hidden="true"></i>';
-      paintIcons(card);
-      card.onclick = async () => {
-        card.disabled = true;
-        try {
-          const record = native ? await native.historyOpen(entry.id) : { raw: await webHistory.read(entry.id), filePath: null };
-          if (homeView !== 'history' || $('#home').classList.contains('hidden')) return;
-          if (!record?.raw) throw new Error('Design indisponível');
-          await openFromText(record.raw, record.filePath, entry.id);
-        } catch (error) {
-          console.warn('Histórico do projeto', error);
-          toast('Não foi possível abrir o design do histórico');
-        } finally { card.disabled = false; }
-      };
+      const card = historyCard(entry, async () => {
+        const record = await readDesignHistory(entry.id);
+        if (homeView !== 'history' || $('#home').classList.contains('hidden')) return;
+        await openFromText(record.raw, record.filePath, entry.id);
+      });
       grid.appendChild(card);
     }
   }
@@ -2746,9 +2785,9 @@
     $('#homeHistoryGroups').replaceChildren();
     $('#homeHistoryStatus').textContent = 'A carregar o histórico…';
     try {
-      const entries = native ? await native.historyList() : await webHistory.list();
+      const entries = await listDesignHistory();
       if (homeView !== 'history' || version !== historyVersion) return;
-      historyEntries = entries.sort((a, b) => b.savedAt - a.savedAt || a.name.localeCompare(b.name, 'pt-PT'));
+      historyEntries = entries;
       renderHistory($('#homeSearch').value);
     } catch (error) {
       console.warn('Histórico do projeto', error);

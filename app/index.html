@@ -45,19 +45,10 @@
         </button>
         <div id="homeProjectsOverview">
           <p class="home-empty hidden" id="homeProjectsEmpty" role="status">Ainda não há projetos recentes.</p>
-          <div id="continueBox" class="continue hidden" style="position:relative">
-            <img id="continueThumb" alt="">
-            <div>
-              <div class="muted small">Último design</div>
-              <div id="continueName" class="strong"></div>
-              <button class="btn primary" id="btnContinue">Continuar a editar</button>
-            </div>
-            <button type="button" class="continue-x" id="btnForget" style="position:absolute;top:8px;right:8px" title="Apagar projeto" aria-label="Apagar projeto"><i data-ic="x" aria-hidden="true"></i></button>
-            <div class="continue-ask hidden" id="forgetAsk" role="group" aria-labelledby="forgetMessage">
-              <span id="forgetMessage"></span>
-              <button type="button" class="btn" id="forgetNo">Cancelar</button><button type="button" class="btn danger" id="forgetYes">Apagar</button>
-            </div>
-          </div>
+          <section id="homeRecent" class="hidden" aria-labelledby="homeRecentTitle">
+            <h2 id="homeRecentTitle">Aberto recentemente</h2>
+            <div class="recent-grid" id="homeRecentCards"></div>
+          </section>
         </div>
         <section id="homeHistory" class="hidden" aria-labelledby="homeHistoryTitle">
           <nav class="history-path" aria-label="Localização em Projetos">
@@ -409,6 +400,15 @@
 </div>
 
 <div id="toast" class="toast hidden"></div>
+
+<dialog id="forgetDialog" class="unsaved-dialog" aria-labelledby="forgetTitle" aria-describedby="forgetMessage">
+  <h2 id="forgetTitle">Apagar projeto</h2>
+  <p id="forgetMessage"></p>
+  <form method="dialog" class="modal-actions">
+    <button class="btn" value="cancel" autofocus>Cancelar</button>
+    <button class="btn danger" value="delete">Apagar</button>
+  </form>
+</dialog>
 
 <dialog id="unsavedDialog" class="unsaved-dialog" aria-labelledby="unsavedTitle" aria-describedby="unsavedMessage">
   <h2 id="unsavedTitle">Alterações por guardar</h2>
