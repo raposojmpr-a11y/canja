@@ -2898,22 +2898,44 @@
       <div class="size-err" role="alert"></div>
       <div class="size-info"><div class="size-thumb"><div class="sp-thumb"></div></div>
         <div><div class="strong sp-i1"></div><div class="muted small sp-i2"></div><div class="muted small sp-i3"></div></div></div>
-      <div class="norms-title"><i data-ic="file"></i>Normas</div>
+      <div class="norms-title"><i data-ic="file"></i>Normas
+        <span class="norms-conversion hidden">Conversão a ${U.DEFAULT_DPI.px} dpi</span></div>
       <div class="norm-groups" role="tablist" aria-label="Normas"></div>
       <div class="norms-grid"></div>`;
     const q = c => root.querySelector(c);
     const w = q('.sp-w'), h = q('.sp-h'), dpiSel = q('.sp-dpi'), grid = q('.norms-grid'), groups = q('.norm-groups');
-    let unit = u0, name = n0;
+    const conversion = q('.norms-conversion');
+    const paperCards = new Map();
+    let unit = u0, name = n0, group;
     w.value = w0; h.value = h0;
     dpiSel.value = [72, 150, 300].includes(d0) ? d0 : 150;
     if (dpiSel.value != d0) { const o = el('option', '', ''); o.value = d0; o.textContent = d0 + ' dpi'; dpiSel.appendChild(o); dpiSel.value = d0; }
-    const markUnit = () => root.querySelectorAll('.unit-toggle button').forEach(x => x.classList.toggle('on', x.dataset.u === unit));
+    const markConversion = () => conversion.classList.toggle('hidden', unit !== 'px' || group === 'Ecrã');
+    const markUnit = () => {
+      root.querySelectorAll('.unit-toggle button').forEach(x => x.classList.toggle('on', x.dataset.u === unit));
+      for (const { caption, labels } of paperCards.values()) caption.textContent = labels[unit];
+      markConversion();
+    };
+    const fillPaperSize = paper => {
+      const landscape = +w.value > +h.value;
+      const [width, height] = paper.sizes[unit];
+      w.value = landscape ? height : width;
+      h.value = landscape ? width : height;
+    };
     const setUnit = nu => {
       if (nu === unit) return;
       const a = +w.value, b = +h.value, dpi = +dpiSel.value || U.DEFAULT_DPI.mm;
-      if (nu === 'px') { w.value = Math.round(U.mmToPx(a, dpi)); h.value = Math.round(U.mmToPx(b, dpi)); }
-      else { w.value = U.round(U.pxToMm(a, dpi), 1); h.value = U.round(U.pxToMm(b, dpi), 1); }
-      unit = nu; name = 'Personalizado'; markUnit(); update();
+      const paper = paperCards.get(name);
+      const matchesPaper = paper && paper.sizes[unit][0] === Math.min(a, b) && paper.sizes[unit][1] === Math.max(a, b);
+      unit = nu;
+      if (matchesPaper) {
+        fillPaperSize(paper);
+      } else {
+        name = 'Personalizado';
+        if (unit === 'px') { w.value = Math.round(U.mmToPx(a, dpi)); h.value = Math.round(U.mmToPx(b, dpi)); }
+        else { w.value = U.round(U.pxToMm(a, dpi), 1); h.value = U.round(U.pxToMm(b, dpi), 1); }
+      }
+      markUnit(); update();
     };
     const isNamed = () => name !== 'Personalizado' && (U.NORMS.some(n => n.name === name) || D.presets.some(p => p.name === name));
     function update() {
@@ -2949,24 +2971,38 @@
       update();
     });
     const showGroup = g => {
+      group = g;
       groups.querySelectorAll('button').forEach(x => x.classList.toggle('on', x.dataset.g === g));
       grid.querySelectorAll('.norm').forEach(x => x.classList.toggle('hidden', x.dataset.g !== g));
+      markConversion();
     };
     const card = (title, sub, g, pick) => {
       const b = el('button', 'norm', ''); b.dataset.n = title; b.dataset.g = g;
-      b.append(el('b', '', ''), el('span', '', ''));
-      b.querySelector('b').textContent = title; b.querySelector('span').textContent = sub;
+      const caption = el('span', '', '');
+      caption.textContent = sub;
+      b.append(el('b', '', ''), caption);
+      b.firstElementChild.textContent = title;
       b.onclick = pick; grid.appendChild(b);
+      return caption;
     };
     [...U.NORM_GROUPS, 'Ecrã'].forEach(g => {
       const b = el('button', '', ''); b.textContent = g; b.dataset.g = g; b.setAttribute('role', 'tab');
       b.onclick = () => showGroup(g); groups.appendChild(b);
     });
-    U.NORMS.forEach(n => card(n.name, `${U.fmtMm(n.w)} × ${U.fmtMm(n.h)} mm`, n.group, () => {
-      if (unit !== 'mm') { unit = 'mm'; markUnit(); }
-      const landscape = +w.value > +h.value;
-      w.value = landscape ? n.h : n.w; h.value = landscape ? n.w : n.h; name = n.name; update();
-    }));
+    U.NORMS.forEach(n => {
+      const { pxW, pxH } = U.sheet('mm', n.w, n.h, U.DEFAULT_DPI.px);
+      const sizes = { mm: [n.w, n.h], px: [pxW, pxH] };
+      const labels = {
+        mm: `${U.fmtMm(n.w)} × ${U.fmtMm(n.h)} mm`,
+        px: `${pxW} × ${pxH} px`
+      };
+      const paper = { sizes, labels, caption: card(n.name, labels[unit], n.group, () => {
+        fillPaperSize(paper);
+        name = n.name;
+        update();
+      }) };
+      paperCards.set(n.name, paper);
+    });
     D.presets.filter(p => !printPreset(p)).forEach(p => card(p.name, `${p.w} × ${p.h} px`, 'Ecrã', () => {
       unit = 'px'; markUnit(); w.value = p.w; h.value = p.h; name = p.name; update();
     }));

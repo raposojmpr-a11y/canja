@@ -50,6 +50,44 @@ class EditorRegressions(unittest.TestCase):
         self.page.goto((ROOT / "app" / "index.html").as_uri())
         self.page.wait_for_function("window.__jr")
 
+    def test_paper_presets_follow_the_unit_in_both_size_panels(self):
+        self.start()
+
+        def check_panel(panel):
+            conversion = panel.get_by_text("Conversão a 96 dpi", exact=True)
+            a4 = panel.locator('[data-n="A4"]')
+            panel.get_by_role("tab", name="ISO 216").click()
+            panel.locator('[data-u="mm"]').click()
+            expect(conversion).to_be_hidden()
+            expect(a4.locator("span")).to_have_text("210 × 297 mm")
+
+            panel.locator('[data-u="px"]').click()
+            expect(conversion).to_be_visible()
+            expect(a4.locator("span")).to_have_text("794 × 1123 px")
+            panel.locator('[data-o="landscape"]').click()
+            a4.click()
+            expect(panel.locator('[data-u="px"]')).to_have_class("on")
+            expect(panel.locator(".sp-w")).to_have_value("1123")
+            expect(panel.locator(".sp-h")).to_have_value("794")
+
+            for group in ("ANSI", "ARCH", "JIS", "DIN 476"):
+                panel.get_by_role("tab", name=group).click()
+                expect(panel.locator(".norm:visible span").first).to_contain_text(" px")
+            panel.get_by_role("tab", name="Ecrã").click()
+            expect(conversion).to_be_hidden()
+            expect(panel.locator(".norm:visible span").first).to_contain_text(" px")
+
+            panel.locator('[data-u="mm"]').click()
+            expect(panel.locator(".sp-w")).to_have_value("297")
+            expect(panel.locator(".sp-h")).to_have_value("210")
+            panel.get_by_role("tab", name="ISO 216").click()
+            expect(a4.locator("span")).to_have_text("210 × 297 mm")
+
+        check_panel(self.page.locator("#sizePanelBody"))
+        self.page.locator("#btnCustom").click()
+        self.page.keyboard.press("Control+Shift+P")
+        check_panel(self.page.locator("#sheetPanel"))
+
     def choose_file(self, file, home=False):
         with self.page.expect_file_chooser() as picker:
             if home:
