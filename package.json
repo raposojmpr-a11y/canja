@@ -1,16 +1,18 @@
 {
   "name": "jr-studio",
-  "productName": "JR Studio",
+  "productName": "CANJA",
   "version": "1.1.0",
-  "description": "Editor de design tipo Canva, offline, para Windows",
+  "description": "Editor de design offline para Windows",
   "author": "João Raposo",
   "license": "MIT",
   "main": "main.js",
   "scripts": {
     "start": "electron .",
     "dist:arm64": "electron-builder --win nsis zip --arm64",
+    "dist:ia32": "electron-builder --win nsis zip --ia32",
     "dist:x64": "electron-builder --win nsis zip --x64",
-    "dist": "electron-builder --win nsis zip --arm64 --x64"
+    "dist": "electron-builder --win nsis zip portable --arm64 --x64 --ia32",
+    "dist:portable": "electron-builder --win portable --arm64 --x64 --ia32"
   },
   "devDependencies": {
     "@fontsource/abril-fatface": "^5.3.1",
@@ -52,13 +54,12 @@
   },
   "build": {
     "appId": "pt.jraposo.jrstudio",
-    "productName": "JR Studio",
+    "productName": "CANJA",
     "copyright": "© 2026 João Raposo",
     "files": [
       "main.js",
       "preload.js",
       "app/**/*",
-      "build/icon.png",
       "!**/*.map",
       "THIRD_PARTY_NOTICES.md"
     ],
@@ -69,14 +70,13 @@
     "fileAssociations": [
       {
         "ext": "jrstudio",
-        "name": "Design JR Studio",
-        "description": "Design JR Studio",
-        "icon": "build/icon.ico"
+        "name": "Design CANJA",
+        "description": "Design CANJA"
       }
     ],
     "win": {
       "icon": "build/icon.ico",
-      "artifactName": "JR-Studio-${version}-${arch}.${ext}",
+      "artifactName": "CANJA-${version}-${arch}.${ext}",
       "signAndEditExecutable": false
     },
     "nsis": {
@@ -85,11 +85,16 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "JR Studio",
+      "shortcutName": "CANJA",
+      "artifactName": "CANJA-${version}-${arch}-Instalador.${ext}",
       "installerLanguages": [
         "pt_PT"
       ],
       "language": "2070"
+    },
+    "portable": {
+      "artifactName": "CANJA-${version}-Portatil.${ext}",
+      "unpackDirName": false
     },
     "afterPack": "build/afterPack.js"
   },

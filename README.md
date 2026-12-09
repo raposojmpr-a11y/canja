@@ -1,9 +1,9 @@
-# JR Studio
+# CANJA
 
-Editor de design tipo Canva, offline, para Windows (ARM64 e x64). Construído com Electron + Fabric.js.
+Editor de design offline, para Windows (x86, x64 e ARM64). Construído com Electron + Fabric.js.
 
 ## Funcionalidades
-- Interface ao estilo Canva: barra lateral (Design, Elementos, Texto, Carregar, Fotos, Desenhar, Fundo, Camadas), barra contextual, barra flutuante sobre a seleção e menu do botão direito
+- Interface do editor: barra lateral (Design, Elementos, Texto, Carregar, Fotos, Desenhar, Fundo, Camadas), barra contextual, barra flutuante sobre a seleção e menu do botão direito
 - 16 tamanhos prontos + personalizado; 13 modelos que se adaptam ao tamanho
 - Páginas empilhadas com título, mover, duplicar, eliminar; grelha de páginas; modo Apresentar
 - Texto com 30 fontes Google incluídas (offline) + fontes do Windows, efeitos (sombra, elevar, contorno, oco, néon, fundo, falha, eco) e texto curvo
@@ -15,19 +15,28 @@ Editor de design tipo Canva, offline, para Windows (ARM64 e x64). Construído co
 - Desfazer/refazer, atalhos, gravação automática
 - Exportar PNG (fundo transparente opcional), JPG, SVG e PDF multipágina, em 0,5× a 4×; ficheiros `.jrstudio`
 
-## Instalar
-Na aba **Actions** → última execução de «Instalador Windows» → artefacto `JR-Studio-Windows`:
-- `JR-Studio-<versão>-arm64.exe`: instalador para Surface com Snapdragon (ARM64)
-- `JR-Studio-<versão>-x64.exe`: instalador para PCs Intel/AMD
-- `.zip`: versão portátil (descompactar e correr `JR Studio.exe`)
+## Instalar ou usar sem instalação
+
+Para usar o mesmo executável em Windows x86 (32 bits), x64 (Intel/AMD de 64 bits) ou ARM64 (por exemplo, Surface com Snapdragon), descarrega o artefacto `CANJA-Portatil-Windows`, extrai-o e abre `CANJA-<versão>-Portatil.exe`. A gravação automática fica em `CANJA-dados`, junto ao executável.
+
+No separador **Actions**, abre a execução de «Instalador Windows» e descarrega o instalador da arquitetura do teu PC:
+- `CANJA-<versão>-arm64-Instalador.exe`: instalador para Surface com Snapdragon (ARM64)
+- `CANJA-<versão>-x64-Instalador.exe`: instalador para PCs Intel/AMD com Windows de 64 bits
+- `CANJA-<versão>-ia32-Instalador.exe`: instalador para PCs com Windows de 32 bits
 
 Para criar uma release com os instaladores: `git tag v1.0.0 && git push --tags`.
+
+## Importar ficheiros
+
+- Para abrir um PDF exportado do Canva, escolhe **Abrir ficheiro** e seleciona o PDF. Cada página é importada como fundo, sobre o qual podes acrescentar elementos.
+- Podes abrir um SVG como design ou arrastá-lo para um design aberto. As formas vetoriais suportadas pelo Fabric.js ficam disponíveis para edição.
 
 ## Desenvolvimento
 ```
 npm install
 npm start
 npm run dist:arm64   # em Windows
+npm run dist:portable # portátil universal para Windows
 ```
 
 ## Atalhos

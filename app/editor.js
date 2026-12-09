@@ -1,5 +1,5 @@
-/* JR Studio — editor de design (Fabric.js 5.3)
- * Partes inspiradas no vue-fabric-editor (MIT, © 2022 秦少卫): controlos ao estilo Canva,
+/* CANJA — editor de design (Fabric.js 5.3)
+ * Partes inspiradas no vue-fabric-editor (MIT, © 2022 秦少卫): controlos de seleção,
  * guias de alinhamento entre objetos, molduras/recorte de imagens e menu de contexto. */
 (function () {
   'use strict';
@@ -28,14 +28,65 @@
   });
   fabric.Textbox.prototype._controlsVisibility = { mt: false, mb: false };
 
+  // ---------- recursos de imagem ----------
+  const assets = new Map(), elementAssets = new WeakMap();
+  const assetPrefix = 'jrasset:';
+  const isImageData = src => typeof src === 'string' && /^data:image\//i.test(src);
+  const isAsset = src => typeof src === 'string' && src.startsWith(assetPrefix);
+  const assetURL = src => isAsset(src) ? assets.get(src.slice(assetPrefix.length)) : src;
+
+  function storeAsset(src) {
+    if (!isImageData(src) || src.length < 4096) return src;
+    let hash = 2166136261;
+    for (let i = 0; i < src.length; i++) hash = Math.imul(hash ^ src.charCodeAt(i), 16777619);
+    const base = (hash >>> 0).toString(36) + '-' + src.length.toString(36);
+    let id = base, collision = 0;
+    while (assets.has(id) && assets.get(id) !== src) id = base + '-' + ++collision;
+    assets.set(id, src);
+    return assetPrefix + id;
+  }
+
+  const imageToObject = fabric.Image.prototype.toObject;
+  fabric.Image.prototype.toObject = function (properties) {
+    const object = imageToObject.call(this, properties);
+    const element = this._originalElement;
+    if (element && isImageData(object.src) && object.src.length >= 4096) {
+      let entry = elementAssets.get(element);
+      if (entry?.src !== object.src) {
+        entry = { src: object.src, ref: storeAsset(object.src) };
+        elementAssets.set(element, entry);
+      }
+      object.src = entry.ref;
+    }
+    return object;
+  };
+  const loadImage = fabric.util.loadImage;
+  fabric.util.loadImage = function (src, callback, context, crossOrigin) {
+    const url = assetURL(src);
+    if (isAsset(src) && !url) {
+      callback?.call(context, null, true);
+      return;
+    }
+    return loadImage.call(this, url, callback, context, crossOrigin);
+  };
+
+  function visitCanvasJSON(value, visit) {
+    if (value && typeof value === 'object') {
+      visit(value);
+      Object.values(value).forEach(child => visitCanvasJSON(child, visit));
+    }
+  }
+
   // ---------- estado ----------
   let doc = null;            // { name, width, height, pages:[{json,thumb,title,preview,previewZoom}], uploads:[], filePath }
   let cur = 0, zoom = 1;
   let loading = false, suspend = 0;
+  let loadQueue = Promise.resolve(), loadSequence = 0;
   let state = null;
   let undoStack = [], redoStack = [];
   let clipboard = null, styleClip = null;
   let commitTimer = null, autosaveTimer = null, thumbTimer = null, previewTimer = null;
+  let previewSequence = 0;
   let guides = [];
   let cropCtx = null;
   let drawMode = null;
@@ -78,13 +129,22 @@
     return fontLoads.get(key);
   }
   function fontsInJSON(json) {
-    const s = typeof json === 'string' ? json : JSON.stringify(json || {});
-    const out = new Set();
-    const re = /"fontFamily":"([^"]+)"[^{}]*?"fontWeight":"?([\w]+)"?[^{}]*?"fontStyle":"(\w+)"/g;
-    let m; while ((m = re.exec(s))) out.add(`${m[1]}|${m[2] === 'bold' ? 700 : m[2] === 'normal' ? 400 : m[2]}|${m[3]}`);
-    const re2 = /"fontFamily":"([^"]+)"/g;
-    while ((m = re2.exec(s))) { out.add(`${m[1]}|400|normal`); out.add(`${m[1]}|700|normal`); }
-    return [...out].map(k => k.split('|'));
+    const fonts = new Map();
+    function visit(node, inherited = ['Times New Roman', 400, 'normal']) {
+      if (!node || typeof node !== 'object') return;
+      const weight = node.fontWeight ?? inherited[1];
+      const font = [node.fontFamily ?? inherited[0], weight === 'bold' ? 700 : weight === 'normal' ? 400 : weight,
+        node.fontStyle ?? inherited[2]];
+      if (node.fontFamily || node.fontWeight || node.fontStyle || typeof node.text === 'string') {
+        fonts.set(JSON.stringify(font), font);
+      }
+      for (const [key, value] of Object.entries(node)) {
+        if (key === 'styles') visit(value, font);
+        else if (key !== 'path') visit(value, inherited);
+      }
+    }
+    visit(typeof json === 'string' ? JSON.parse(json) : json);
+    return [...fonts.values()];
   }
   const ensureFonts = json => Promise.all(fontsInJSON(json).map(([f, w, st]) => loadFont(f, w, st)));
   async function applyFont(objs, family) {
@@ -94,7 +154,7 @@
     canvas.requestRenderAll(); commit();
   }
 
-  // ---------- controlos ao estilo Canva ----------
+  // ---------- controlos de seleção ----------
   (function setupControls() {
     const C = fabric.Object.prototype.controls, TB = fabric.Textbox.prototype.controls;
     const shadow = ctx => { ctx.shadowColor = 'rgba(0,0,0,.28)'; ctx.shadowBlur = 4; ctx.shadowOffsetY = 1; };
@@ -133,22 +193,18 @@
     a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click();
     setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1500);
   }
-  const dataURLtoB64 = u => u.slice(u.indexOf(',') + 1);
-  function b64toBlob(b64, type) {
-    const bin = atob(b64); const arr = new Uint8Array(bin.length);
-    for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
-    return new Blob([arr], { type });
-  }
   async function saveOut({ name, filters, data, encoding, mime }) {
-    if (native) return native.save({ defaultName: name, filters, data, encoding });
-    if (encoding === 'base64') download(name, b64toBlob(data, mime));
-    else download(name, new Blob([data], { type: mime }));
+    if (native) return native.save({ defaultName: name, filters, data: data instanceof Blob ? await data.arrayBuffer() : data, encoding });
+    download(name, data instanceof Blob ? data : new Blob([data], { type: mime }));
     return name;
   }
 
   // ---------- documento ----------
-  function newDoc(w, h, name) {
-    doc = { name: name || 'Design sem título', width: Math.round(w), height: Math.round(h), pages: [blankPage()], uploads: [], filePath: null };
+  const printPreset = p => p && ['Impressão', 'Documentos'].includes(p.cat);
+  const presetDpi = (width, height) => D.presets.some(p => printPreset(p) &&
+    ((p.w === width && p.h === height) || (p.h === width && p.w === height))) ? 300 : 96;
+  function newDoc(w, h, name, dpi = 96) {
+    doc = { name: name || 'Design sem título', width: Math.round(w), height: Math.round(h), dpi, pages: [blankPage()], uploads: [], filePath: null };
     cur = 0;
     openEditor();
   }
@@ -173,22 +229,39 @@
     return JSON.stringify(j);
   }
 
-  async function loadJSON(json, cb) {
+  function loadJSON(json, cb) {
+    const sequence = ++loadSequence;
     loading = true;
-    canvas.discardActiveObject();
-    const done = () => {
+    state = json;
+    savePage();
+    updateUndoButtons();
+    loadQueue = loadQueue.then(async () => {
+      if (sequence !== loadSequence) return;
+      if (json) await ensureFonts(json);
+      if (sequence !== loadSequence) return;
+      canvas.discardActiveObject();
+      if (json) {
+        await new Promise(resolve => canvas.loadFromJSON(json, resolve));
+      } else {
+        canvas.clear();
+        canvas.backgroundColor = '#ffffff';
+      }
+      if (sequence !== loadSequence) return;
       ensureBg();
       canvas.getObjects().forEach(o => { if (o.locked) applyLock(o, true); });
       canvas.requestRenderAll();
-      loading = false;
       state = snapshot();
-      cb && cb();
-    };
-    if (!json) { canvas.clear(); canvas.backgroundColor = '#ffffff'; done(); return; }
-    await ensureFonts(json);
-    canvas.loadFromJSON(json, done);
+      loading = false;
+      cb?.();
+    }).catch(error => {
+      console.error(error);
+      if (sequence !== loadSequence) return;
+      loading = false;
+      toast('Não foi possível carregar a página');
+    });
+    return loadQueue;
   }
-  function savePage() { if (doc) doc.pages[cur].json = state || snapshot(); }
+  function savePage() { if (doc) doc.pages[cur].json = state; }
 
   // ---------- histórico ----------
   function commit() {
@@ -235,8 +308,9 @@
   // ---------- páginas empilhadas ----------
   const pagesCol = $('#pagesCol');
   function buildPages() {
+    const sequence = ++previewSequence;
     pagesCol.innerHTML = '';
-    const pw = Math.round(W() * zoom), ph = Math.round(H() * zoom);
+    const pw = canvas.getWidth(), ph = canvas.getHeight();
     doc.pages.forEach((p, i) => {
       const block = el('div', 'page-block' + (i === cur ? ' active' : ''));
       block.style.width = Math.max(pw, 300) + 'px';
@@ -269,28 +343,39 @@
     paintIcons(pagesCol);
     canvas.calcOffset();
     $('#pageCounter').textContent = `${cur + 1} / ${doc.pages.length}`;
-    schedulePreviews();
+    schedulePreviews(sequence);
   }
-  function schedulePreviews() {
+  const previewScale = () => Math.min(zoom * (window.devicePixelRatio || 1), 2, pixelScaleLimit(W(), H(), 2.5e6));
+  const previewIsCurrent = (page, mult) => page.preview && page.previewJSON === page.json &&
+    Math.max(page.previewZoom / mult, mult / page.previewZoom) <= 1.25;
+
+  function schedulePreviews(sequence) {
     clearTimeout(previewTimer);
+    const design = doc, mult = previewScale();
     previewTimer = setTimeout(async () => {
-      const mult = Math.min(zoom * (window.devicePixelRatio || 1), 2);
-      for (let i = 0; i < doc.pages.length; i++) {
-        if (i === cur) continue;
-        const p = doc.pages[i];
-        if (p.preview && p.previewZoom === mult) continue;
-        p.preview = await renderJSONToURL(p.json, mult, 'jpeg', 0.85); p.previewZoom = mult;
-        const img = pagesCol.children[i] && pagesCol.children[i].querySelector('.page-surface>img');
-        if (img) img.src = p.preview;
+      for (const [i, p] of design.pages.entries()) {
+        if (sequence !== previewSequence) return;
+        if (i === cur || previewIsCurrent(p, mult)) continue;
+        const json = p.json;
+        try {
+          const preview = await renderJSONToURL(json, mult, 'jpeg', 0.85);
+          if (sequence !== previewSequence) return;
+          if (p.json !== json) continue;
+          Object.assign(p, { preview, previewZoom: mult, previewJSON: json });
+          const img = pagesCol.children[i]?.querySelector('.page-surface>img');
+          if (img) img.src = preview;
+        } catch (error) { console.warn('Pré-visualização', error); }
       }
     }, 120);
   }
   function capturePreview() {
+    if (loading) return;
+    const page = doc.pages[cur], mult = previewScale();
+    if (previewIsCurrent(page, mult)) return;
     try {
       canvas.discardActiveObject();
-      const mult = Math.min(zoom * (window.devicePixelRatio || 1), 2);
-      doc.pages[cur].preview = canvas.toDataURL({ format: 'jpeg', quality: 0.85, multiplier: mult / zoom });
-      doc.pages[cur].previewZoom = mult;
+      const preview = canvas.toDataURL({ format: 'jpeg', quality: 0.85, multiplier: mult / zoom });
+      Object.assign(page, { preview, previewZoom: mult, previewJSON: page.json });
     } catch { /* imagem externa */ }
   }
   function gotoPage(i, cb) {
@@ -299,7 +384,7 @@
     flushCommitNow(); savePage(); capturePreview();
     cur = Math.max(0, Math.min(doc.pages.length - 1, i));
     undoStack = []; redoStack = [];
-    loadJSON(doc.pages[cur].json, () => {
+    return loadJSON(doc.pages[cur].json, () => {
       savePage(); buildPages(); updateUndoButtons(); refreshLayers(); updateCtx(); scheduleThumb(); updateBgDot();
       const blk = pagesCol.children[cur]; if (blk) blk.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
       cb && cb();
@@ -308,6 +393,7 @@
   function pageAction(a, i) {
     flushCommitNow(); savePage(); capturePreview();
     const P = doc.pages;
+    if ((a === 'add' || a === 'dup') && i < cur) cur++;
     if (a === 'add') { P.splice(i + 1, 0, blankPage()); gotoPage(i + 1, () => {}); }
     else if (a === 'dup') { const p = P[i]; P.splice(i + 1, 0, { ...p, title: p.title ? p.title + ' (cópia)' : '' }); gotoPage(i + 1, () => {}); }
     else if (a === 'del') {
@@ -325,9 +411,14 @@
   }
 
   // ---------- zoom ----------
+  const pixelScaleLimit = (width, height, area, side = 16384) =>
+    Math.min(side / width, side / height, Math.sqrt(area / (width * height)));
   function setZoom(z, keep) {
-    zoom = Math.min(4, Math.max(0.05, z));
-    canvas.setDimensions({ width: Math.round(W() * zoom), height: Math.round(H() * zoom) });
+    const dpr = Math.max(1, fabric.devicePixelRatio || 1);
+    zoom = Math.min(4, pixelScaleLimit(W() * dpr, H() * dpr, 50e6), Math.max(0.05, z));
+    const width = Math.floor(W() * zoom), height = Math.floor(H() * zoom);
+    canvas.enableRetinaScaling = width * height * dpr ** 2 <= 16e6;
+    canvas.setDimensions({ width, height });
     canvas.setZoom(zoom);
     $('#zoomLabel').textContent = Math.round(zoom * 100) + '%';
     $('#zoomRange').value = Math.round(zoom * 100);
@@ -483,21 +574,32 @@
       place(img, at);
     }, { crossOrigin: 'anonymous' });
   }
+  function svgObjects(text) {
+    const svg = new DOMParser().parseFromString(text, 'image/svg+xml').documentElement;
+    if (svg.localName !== 'svg') return Promise.resolve({ objects: [], options: {} });
+    for (const image of [...svg.getElementsByTagNameNS('*', 'image')]) {
+      const href = image.getAttribute('href') ?? image.getAttributeNS('http://www.w3.org/1999/xlink', 'href');
+      if (!href || !/^data:/i.test(href.trim())) image.remove();
+      else image.setAttributeNS('http://www.w3.org/1999/xlink', 'xlink:href', href.trim());
+    }
+    return new Promise(resolve => fabric.loadSVGFromString(new XMLSerializer().serializeToString(svg),
+      (objects, options) => resolve({ objects, options })));
+  }
   async function addSVGFile(text, at) {
-    fabric.loadSVGFromString(text, (objs, opts) => {
-      if (!objs || !objs.length) { toast('SVG sem elementos'); return; }
-      const g = fabric.util.groupSVGElements(objs, opts);
-      g.set({ name: 'Gráfico SVG' }); g.scaleToWidth(Math.min(W(), H()) * 0.5);
-      place(g, at);
-    });
+    const { objects, options } = await svgObjects(text);
+    if (!objects?.length) { toast('SVG sem elementos'); return; }
+    const group = fabric.util.groupSVGElements(objects, options);
+    group.set({ name: 'Gráfico SVG' });
+    group.scaleToWidth(Math.min(W(), H()) * 0.5);
+    place(group, at);
   }
   async function importFiles(files, at, target) {
     for (const f of files) {
-      if (/\.jrstudio$/i.test(f.name)) { openFromText(await f.text(), null); return; }
+      if (/\.(jrstudio|pdf)$/i.test(f.name)) { await openBrowserFile(f); return; }
       if (f.type === 'image/svg+xml' || /\.svg$/i.test(f.name)) { addSVGFile(await f.text(), at); continue; }
       if (!f.type.startsWith('image/')) continue;
       const url = await downscale(await readFile(f));
-      doc.uploads.unshift(url); if (doc.uploads.length > 60) doc.uploads.pop();
+      doc.uploads.unshift(storeAsset(url)); if (doc.uploads.length > 60) doc.uploads.pop();
       renderUploads();
       addImage(url, at, f.name.replace(/\.[^.]+$/, ''), target);
     }
@@ -545,6 +647,7 @@
     const iw = element.naturalWidth || element.width, ih = element.naturalHeight || element.height;
     const k = Math.max(fw / iw, fh / ih), w = fw / k, h = fh / k;
     const center = target.getCenterPoint();
+    target.set({ filters: [], filterPreset: 'none', adjust: {} });
     target.setElement(element);
     target.set({ cropX: (iw - w) / 2, cropY: (ih - h) / 2, width: w, height: h, scaleX: k, scaleY: k, filters: [] });
     target.setPositionByOrigin(center, 'center', 'center');
@@ -553,47 +656,54 @@
   }
 
   // ---------- recortar ----------
+  // Recorte: as contas são feitas no referencial local da imagem (sem rotação), por isso funciona com imagens
+  // rodadas e viradas. A moldura e a «sombra» da imagem completa têm o mesmo ângulo que a imagem.
+  const rotPt = (x, y, a) => { const c = Math.cos(a), s = Math.sin(a); return { x: x * c - y * s, y: x * s + y * c }; };
   function startCrop(img) {
-    if (!isImage(img)) return;
-    if (img.angle % 360) { toast('Endireita a imagem (rotação 0°) antes de recortar'); return; }
-    const el0 = img.getElement(), iw = el0.naturalWidth || el0.width, ih = el0.naturalHeight || el0.height;
-    const kx = img.scaleX, ky = img.scaleY;
+    if (!isImage(img) || cropCtx) return;
+    if (img.locked) { toast('Elemento bloqueado — desbloqueia-o primeiro'); return; }
+    if (img.skewX || img.skewY) { toast('Não é possível recortar uma imagem inclinada'); return; }
+    const el0 = img._originalElement || img.getElement(), iw = el0.naturalWidth || el0.width, ih = el0.naturalHeight || el0.height;
+    const kx = img.scaleX, ky = img.scaleY, angle = img.angle || 0, rad = fabric.util.degreesToRadians(angle);
     const tl = img.getPointByOrigin('left', 'top');
+    const off = rotPt((img.flipX ? iw - img.cropX - img.width : img.cropX) * kx, (img.flipY ? ih - img.cropY - img.height : img.cropY) * ky, rad);
     suspend++;
     canvas.discardActiveObject();
-    const ghost = new fabric.Image(el0, { left: tl.x - (img.flipX ? iw - img.cropX - img.width : img.cropX) * kx, top: tl.y - (img.flipY ? ih - img.cropY - img.height : img.cropY) * ky,
-      scaleX: kx, scaleY: ky, flipX: img.flipX, flipY: img.flipY, opacity: 0.35, selectable: false, evented: false, isTemp: true, originX: 'left', originY: 'top' });
-    const frame = new fabric.Rect({ left: tl.x, top: tl.y, width: img.width * kx, height: img.height * ky, fill: 'rgba(0,0,0,0)',
+    const ghost = new fabric.Image(img.getElement(), { left: tl.x - off.x, top: tl.y - off.y, angle, scaleX: kx, scaleY: ky, flipX: img.flipX, flipY: img.flipY,
+      opacity: 0.35, selectable: false, evented: false, isTemp: true, originX: 'left', originY: 'top' });
+    const frame = new fabric.Rect({ left: tl.x, top: tl.y, angle, width: img.width * kx, height: img.height * ky, fill: 'rgba(0,0,0,0)',
       stroke: '#ffffff', strokeWidth: 2, strokeDashArray: [6, 4], strokeUniform: true, isTemp: true, lockRotation: true,
       originX: 'left', originY: 'top', cornerStyle: 'circle', hasRotatingPoint: false });
     frame.setControlVisible('mtr', false);
     img.visible = false;
     const idx = canvas.getObjects().indexOf(img);
     canvas.insertAt(ghost, idx); canvas.add(frame);
+    const local = () => rotPt(frame.left - ghost.left, frame.top - ghost.top, -rad);
     const clamp = () => {
-      const gl = ghost.left, gt = ghost.top, gr = gl + iw * kx, gb = gt + ih * ky;
-      let w = frame.width * frame.scaleX, h = frame.height * frame.scaleY;
-      w = Math.min(w, gr - gl); h = Math.min(h, gb - gt);
+      let w = Math.min(frame.width * frame.scaleX, iw * kx), h = Math.min(frame.height * frame.scaleY, ih * ky);
+      w = Math.max(w, 4); h = Math.max(h, 4);
       frame.set({ width: w, height: h, scaleX: 1, scaleY: 1 });
-      frame.left = Math.min(Math.max(frame.left, gl), gr - w);
-      frame.top = Math.min(Math.max(frame.top, gt), gb - h);
+      const d = local();
+      const p = rotPt(Math.min(Math.max(d.x, 0), iw * kx - w), Math.min(Math.max(d.y, 0), ih * ky - h), rad);
+      frame.set({ left: ghost.left + p.x, top: ghost.top + p.y });
       frame.setCoords();
     };
     frame.on('moving', clamp); frame.on('scaling', clamp);
     canvas.setActiveObject(frame); canvas.requestRenderAll();
-    cropCtx = { img, ghost, frame, iw, ih, kx, ky };
+    cropCtx = { img, ghost, frame, iw, ih, kx, ky, local };
     updateCtx(); hideFloatbar();
   }
   function finishCrop(apply) {
     if (!cropCtx) return;
-    const { img, ghost, frame, iw, ih, kx, ky } = cropCtx;
+    const { img, ghost, frame, iw, ih, kx, ky, local } = cropCtx;
     cropCtx = null;
     if (apply) {
-      const w = frame.width * frame.scaleX / kx, h = frame.height * frame.scaleY / ky;
-      let cx = (frame.left - ghost.left) / kx, cy = (frame.top - ghost.top) / ky;
+      const w = Math.min(frame.width * frame.scaleX / kx, iw), h = Math.min(frame.height * frame.scaleY / ky, ih);
+      const d = local();
+      let cx = d.x / kx, cy = d.y / ky;
       if (img.flipX) cx = iw - cx - w;
       if (img.flipY) cy = ih - cy - h;
-      img.set({ cropX: Math.max(0, cx), cropY: Math.max(0, cy), width: Math.min(w, iw), height: Math.min(h, ih) });
+      img.set({ cropX: Math.min(Math.max(0, cx), iw - w), cropY: Math.min(Math.max(0, cy), ih - h), width: w, height: h });
       img.setPositionByOrigin(new fabric.Point(frame.left, frame.top), 'left', 'top');
       if (img.frameShape && img.frameShape !== 'rect') img.clipPath = frameClip(img.frameShape, img.width, img.height);
     }
@@ -643,19 +753,34 @@
     redoStack = [];
     loadJSON(templateJSON(t), () => { savePage(); afterChange(); updateBgDot(); toast('Modelo aplicado — Ctrl+Z para desfazer'); });
   }
-  async function renderJSONToURL(json, multiplier, format = 'png', quality = 0.92, transparent = false) {
+  async function renderPage(json, render) {
     await ensureFonts(json);
-    return new Promise(res => {
-      const sc = new fabric.StaticCanvas(document.createElement('canvas'), { width: W(), height: H(), enableRetinaScaling: false, renderOnAddRemove: false });
-      sc.loadFromJSON(json || { objects: [] }, () => {
-        if (transparent) sc.getObjects().filter(o => o.isBg).forEach(o => sc.remove(o));
-        sc.getObjects().filter(o => o.isTemp).forEach(o => sc.remove(o));
-        sc.backgroundColor = transparent ? null : '#ffffff';
-        sc.renderAll();
-        const url = sc.toDataURL({ format, quality, multiplier });
-        sc.dispose(); res(url);
-      });
+    const sc = new fabric.StaticCanvas(document.createElement('canvas'), {
+      width: 1, height: 1, enableRetinaScaling: false, renderOnAddRemove: false
     });
+    try {
+      await new Promise(resolve => sc.loadFromJSON(json || { objects: [] }, resolve));
+      return await render(sc);
+    } finally { sc.dispose(); }
+  }
+  function pageBitmap(sc, width, height, multiplier, transparent) {
+    sc.getObjects().filter(o => o.isTemp || (transparent && o.isBg)).forEach(o => sc.remove(o));
+    sc.backgroundColor = transparent ? null : '#ffffff';
+    return sc.toCanvasElement(multiplier, { width, height });
+  }
+  function renderJSONToURL(json, multiplier, format = 'png', quality = 0.92, transparent = false) {
+    const width = W(), height = H();
+    return renderPage(json, sc => pageBitmap(sc, width, height, multiplier, transparent).toDataURL('image/' + format, quality));
+  }
+  function renderPageBlob(json, width, height, scale, mime, quality, transparent) {
+    return renderPage(json, sc => new Promise((resolve, reject) => {
+      const bitmap = pageBitmap(sc, width, height, scale, transparent);
+      bitmap.toBlob(blob => {
+        bitmap.width = bitmap.height = 1;
+        if (blob) resolve(blob);
+        else reject(new Error('Não foi possível gerar a imagem'));
+      }, mime, quality);
+    }));
   }
   let tplKey = '';
   async function renderTemplateThumbs() {
@@ -771,7 +896,7 @@
         const data = native && native.fetchDataURL ? await native.fetchDataURL(u) : await fetchAsDataURL(u);
         if (!data) continue;
         const url = await downscale(data);
-        doc.uploads.unshift(url); renderUploads();
+        doc.uploads.unshift(storeAsset(url)); renderUploads();
         addImage(url, null, name); toast('Fotografia adicionada'); return;
       } catch { /* tenta a seguinte */ }
     }
@@ -852,7 +977,11 @@
   }
   function renderUploads() {
     const g = $('#uploadGrid'); g.innerHTML = '';
-    (doc.uploads || []).forEach(u => { const i = el('img'); i.src = u; i.onclick = () => addImage(u); g.appendChild(i); });
+    (doc.uploads || []).forEach(u => { const i = el('img'); i.src = assetURL(u); i.onclick = () => addImage(u);
+      i.ondragstart = event => {
+        event.dataTransfer.setData('text/uri-list', i.src);
+        event.dataTransfer.effectAllowed = 'copy';
+      }; g.appendChild(i); });
     if (!(doc.uploads || []).length) g.innerHTML = '<p class="muted small">Ainda não carregaste imagens neste design.</p>';
   }
 
@@ -951,6 +1080,7 @@
   canvas.on('object:modified', e => {
     const o = e.target;
     if (isText(o) && (o.scaleX !== 1 || o.scaleY !== 1) && Math.abs(o.scaleX - o.scaleY) < 0.001) {
+      if (o.curve && o.flatWidth) o.flatWidth *= o.scaleX;
       o.set({ fontSize: o.fontSize * o.scaleY, width: o.width * o.scaleX, scaleX: 1, scaleY: 1 }); o.setCoords();
     }
     updateFloatbar();
@@ -1034,9 +1164,9 @@
 
     $('#btnPos').onclick = openPosition;
     $('#btnOpacity').onclick = () => openPopover($('#btnOpacity'), pop => {
-      const a = canvas.getActiveObject(); const v = Math.round((a.opacity ?? 1) * 100);
+      const v = Math.round((selObjs()[0]?.opacity ?? 1) * 100);
       pop.innerHTML = `<label class="field">Transparência <span class="range-val">${v}</span><input type="range" min="0" max="100" value="${v}"></label>`;
-      const r = pop.querySelector('input'); r.oninput = () => { r.previousElementSibling.textContent = r.value; a.set('opacity', +r.value / 100); canvas.requestRenderAll(); }; r.onchange = () => commit();
+      const r = pop.querySelector('input'); r.oninput = () => { r.previousElementSibling.textContent = r.value; each(o => o.set('opacity', +r.value / 100), true); }; r.onchange = () => commit();
     });
     $('#btnFlip').onclick = () => openPopover($('#btnFlip'), pop => {
       pop.innerHTML = '<div class="menu-in"><button class="btn wide" data-f="x" style="margin-bottom:6px"><i data-ic="flip-horizontal"></i>Virar na horizontal</button><button class="btn wide" data-f="y"><i data-ic="flip-vertical"></i>Virar na vertical</button></div>';
@@ -1115,17 +1245,48 @@
       pop.querySelector('#curveI').onchange = () => commit();
     });
   }
+  // Texto curvo. O Fabric 5 só suporta «texto num caminho» em fabric.Text: num Textbox a caixa continua
+  // retangular, as linhas quebram pela largura e o caminho não é reconstruído ao abrir o JSON (rebentava o
+  // render depois de desfazer ou reabrir). Aqui o arco é sempre recalculado a partir de `curve` dentro de
+  // initDimensions, com o comprimento exato do texto, e a caixa passa a acompanhar o arco.
   function setCurve(o, amount) {
-    o.curve = amount;
-    if (!amount) { o.set('path', null); o.initDimensions(); o.setCoords(); return; }
-    const w = Math.max(o.width, o.fontSize * 3), r = w / (Math.abs(amount) / 100 * Math.PI) / 1.2;
-    const sweep = amount > 0 ? 1 : 0, y = amount > 0 ? r : -r;
-    const path = new fabric.Path(`M ${-r} 0 A ${r} ${r} 0 0 ${sweep} ${r} 0`, { visible: false, fill: '', stroke: '' });
-    o.set({ path, pathAlign: 'center', pathSide: amount > 0 ? 'left' : 'right', pathStartOffset: (Math.PI * r - o.width) / 2 > 0 ? (Math.PI * r - measureWidth(o)) / 2 : 0 });
-    void y; o.initDimensions(); o.setCoords();
+    const center = o.getCenterPoint();
+    if (amount && !o.curve) o.flatWidth = o.width;
+    o.curve = amount || 0;
+    if (!amount) { o.path = null; if (o.flatWidth) o.width = o.flatWidth; o.flatWidth = null; }
+    o.initDimensions();
+    o.setPositionByOrigin(center, 'center', 'center');
+    o.setCoords(); o.dirty = true;
   }
-  const measureWidth = o => { try { return o.measureLine(0).width; } catch { return o.width; } };
-  if (!EXTRA.includes('curve')) EXTRA.push('curve');
+  (function patchCurvedTextbox() {
+    const TB = fabric.Textbox.prototype;
+    const initDim = TB.initDimensions, wrap = TB._wrapText;
+    TB._wrapText = function (lines, desiredWidth) { return wrap.call(this, lines, this.curve ? Infinity : desiredWidth); };
+    TB.initDimensions = function () {
+      if (this.__skipDimension) return;
+      if (!this.curve) { if (this.path) this.path = null; return initDim.call(this); }
+      this.path = null;
+      initDim.call(this);
+      const len = Math.max(1, this.calcTextWidth());
+      const theta = Math.min(Math.abs(this.curve), 100) / 100 * 1.8 * Math.PI, r = len / theta;
+      const s = Math.sin(theta / 2) * r, cy = Math.cos(theta / 2) * r, up = this.curve > 0;
+      const d = `M ${-s} ${up ? -cy : cy} A ${r} ${r} 0 ${theta > Math.PI ? 1 : 0} ${up ? 1 : 0} ${s} ${up ? -cy : cy}`;
+      this.path = new fabric.Path(d, { visible: false, fill: '', stroke: '' });
+      this.pathAlign = 'center'; this.pathSide = 'left'; this.pathStartOffset = 0; // sem set(): evita recursão
+      this.setPathInfo(); this._clearCache();
+      this.calcTextWidth();                      // posiciona os carateres no arco
+      this.width = this.path.width; this.height = this.path.height;
+      this.padding = this.getHeightOfLine(0) / 2; // a seleção inclui a altura das letras
+    };
+    // ao abrir, o caminho é recriado a partir de `curve`; nunca confiar no `path` gravado
+    const fromObject = fabric.Textbox.fromObject;
+    fabric.Textbox.fromObject = (object, callback) => {
+      const copy = Object.assign({}, object); delete copy.path;
+      if (!copy.curve) copy.padding = 0;
+      return fromObject(copy, callback);
+    };
+  })();
+  if (!EXTRA.includes('curve')) EXTRA.push('curve', 'flatWidth');
 
   // editar imagem
   const FILTERS = [
@@ -1213,35 +1374,49 @@
   function position(act) {
     const a = canvas.getActiveObject(); if (!a) return;
     const minIdx = () => canvas.getObjects().filter(o => o.isBg || o.isBgImg).length;
-    const items = a.type === 'activeSelection' ? a.getObjects() : null;
+    const items = a.type === 'activeSelection' ? a.getObjects().slice() : null;
     const move = (o, dx, dy) => { o.left += dx; o.top += dy; o.setCoords(); };
     if (items && /^(left|right|top|bottom|hcenter|vcenter|distH|distV)$/.test(act)) {
-      const sr = { left: -a.width / 2, top: -a.height / 2, width: a.width, height: a.height };
-      const rects = items.map(o => ({ o, r: o.getBoundingRect(true, true) }));
-      // dentro da seleção, as coordenadas são relativas ao centro do grupo
-      const loc = o => { const w = o.getScaledWidth(), h = o.getScaledHeight(); return { l: o.left - (o.originX === 'center' ? w / 2 : 0), t: o.top - (o.originY === 'center' ? h / 2 : 0), w, h }; };
-      void rects;
+      // desfaz a seleção para trabalhar em coordenadas absolutas (rotação, origem e escala incluídas)
+      canvas.discardActiveObject();
+      const L = items.filter(o => !o.locked).map(o => ({ o, r: o.getBoundingRect(true, true) }));
+      const all = items.map(o => o.getBoundingRect(true, true));
+      const box = { l: Math.min(...all.map(r => r.left)), t: Math.min(...all.map(r => r.top)) };
+      box.r = Math.max(...all.map(r => r.left + r.width)); box.b = Math.max(...all.map(r => r.top + r.height));
       if (act === 'distH' || act === 'distV') {
-        const key = act === 'distH' ? 'l' : 't', size = act === 'distH' ? 'w' : 'h';
-        const L = items.map(o => ({ o, ...loc(o) })).sort((x, y) => x[key] - y[key]);
-        if (L.length < 3) { toast('Seleciona pelo menos 3 elementos'); return; }
-        const total = L.reduce((s, x) => s + x[size], 0), span = (L[L.length - 1][key] + L[L.length - 1][size]) - L[0][key];
-        const gap = (span - total) / (L.length - 1); let pos = L[0][key];
-        L.forEach(x => { const d = pos - x[key]; if (act === 'distH') move(x.o, d, 0); else move(x.o, 0, d); pos += x[size] + gap; });
-      } else items.forEach(o => {
-        const r = loc(o);
-        if (act === 'left') move(o, sr.left - r.l, 0); if (act === 'right') move(o, sr.left + sr.width - r.l - r.w, 0);
-        if (act === 'hcenter') move(o, -r.l - r.w / 2, 0); if (act === 'top') move(o, 0, sr.top - r.t);
-        if (act === 'bottom') move(o, 0, sr.top + sr.height - r.t - r.h); if (act === 'vcenter') move(o, 0, -r.t - r.h / 2);
+        const h = act === 'distH', k = h ? 'left' : 'top', sz = h ? 'width' : 'height';
+        if (L.length < 3) toast('Seleciona pelo menos 3 elementos desbloqueados');
+        else {
+          L.sort((x, y) => (x.r[k] + x.r[sz] / 2) - (y.r[k] + y.r[sz] / 2));
+          const first = L[0].r, last = L[L.length - 1].r;
+          const total = L.reduce((t, x) => t + x.r[sz], 0), span = last[k] + last[sz] - first[k];
+          const gap = (span - total) / (L.length - 1); let pos = first[k];
+          L.forEach(x => { const d = pos - x.r[k]; h ? move(x.o, d, 0) : move(x.o, 0, d); pos += x.r[sz] + gap; });
+        }
+      } else L.forEach(({ o, r }) => {
+        if (act === 'left') move(o, box.l - r.left, 0);
+        if (act === 'right') move(o, box.r - (r.left + r.width), 0);
+        if (act === 'hcenter') move(o, (box.l + box.r) / 2 - (r.left + r.width / 2), 0);
+        if (act === 'top') move(o, 0, box.t - r.top);
+        if (act === 'bottom') move(o, 0, box.b - (r.top + r.height));
+        if (act === 'vcenter') move(o, 0, (box.t + box.b) / 2 - (r.top + r.height / 2));
       });
-      a.addWithUpdate(); canvas.requestRenderAll(); commit(); return;
+      canvas.setActiveObject(new fabric.ActiveSelection(items, { canvas }));
+      canvas.requestRenderAll(); commit(); return;
+    }
+    if (/^(front|forward|backward|back)$/.test(act)) {
+      const objs = canvas.getObjects();
+      const sel = (items || [a]).slice().sort((x, y) => objs.indexOf(x) - objs.indexOf(y));
+      if (items) canvas.discardActiveObject();
+      if (act === 'front') sel.forEach(o => canvas.bringToFront(o));
+      else if (act === 'back') sel.forEach((o, n) => canvas.moveTo(o, minIdx() + n));
+      else if (act === 'forward') sel.slice().reverse().forEach(o => { const i = canvas.getObjects().indexOf(o), nx = canvas.getObjects()[i + 1]; if (nx && !sel.includes(nx)) canvas.moveTo(o, i + 1); });
+      else sel.forEach(o => { const i = canvas.getObjects().indexOf(o), pv = canvas.getObjects()[i - 1]; if (i - 1 >= minIdx() && !sel.includes(pv)) canvas.moveTo(o, i - 1); });
+      if (items) canvas.setActiveObject(new fabric.ActiveSelection(items, { canvas }));
+      canvas.requestRenderAll(); commit(); refreshLayers(); return;
     }
     const br = a.getBoundingRect(true, true);
     switch (act) {
-      case 'front': a.bringToFront(); break;
-      case 'forward': a.bringForward(); break;
-      case 'backward': if (canvas.getObjects().indexOf(a) > minIdx()) a.sendBackwards(); break;
-      case 'back': canvas.moveTo(a, minIdx()); break;
       case 'left': move(a, -br.left, 0); break;
       case 'hcenter': move(a, W() / 2 - (br.left + br.width / 2), 0); break;
       case 'right': move(a, W() - (br.left + br.width), 0); break;
@@ -1421,44 +1596,150 @@
   $('#fontPanelClose').onclick = () => $('#fontPanel').classList.add('hidden');
 
   // ---------- guardar / abrir ----------
-  function serialize() {
+  function designPayload() {
     flushCommitNow(); savePage();
-    return JSON.stringify({
-      app: 'JR Studio', version: 2, name: doc.name, width: W(), height: H(),
-      pages: doc.pages.map(p => ({ title: p.title || '', canvas: p.json ? JSON.parse(p.json) : null })), uploads: doc.uploads || []
+    const resources = {};
+    const includeAsset = src => {
+      if (!isAsset(src)) return;
+      const id = src.slice(assetPrefix.length);
+      if (assets.has(id)) resources[id] = assets.get(id);
+    };
+    const pages = doc.pages.map(p => {
+      const canvas = p.json ? JSON.parse(p.json) : null;
+      visitCanvasJSON(canvas, object => includeAsset(object.src));
+      return { title: p.title || '', canvas };
     });
+    doc.uploads.forEach(includeAsset);
+    return {
+      app: 'CANJA', version: 3, name: doc.name, width: W(), height: H(), dpi: doc.dpi,
+      pages, uploads: doc.uploads, assets: resources
+    };
   }
+  function serialize() { return JSON.stringify(designPayload()); }
   async function saveDesign(saveAs) {
     if (cropCtx) finishCrop(true);
     const data = serialize();
     const r = native
-      ? await native.save({ defaultName: safeName(doc.name) + '.jrstudio', filters: [{ name: 'Design JR Studio', extensions: ['jrstudio'] }], data, filePath: saveAs ? null : doc.filePath })
+      ? await native.save({ defaultName: safeName(doc.name) + '.jrstudio', filters: [{ name: 'Design CANJA', extensions: ['jrstudio'] }], data, filePath: saveAs ? null : doc.filePath })
       : await saveOut({ name: safeName(doc.name) + '.jrstudio', data, mime: 'application/json' });
     if (r) { if (native) doc.filePath = r; $('#saveState').textContent = 'Guardado'; toast('Design guardado'); }
   }
   function openFromText(text, filePath) {
     let d;
-    try { d = JSON.parse(text); } catch { toast('Ficheiro inválido'); return; }
-    if (!d || !d.width || !Array.isArray(d.pages)) { toast('Este ficheiro não é um design do JR Studio'); return; }
-    doc = { name: d.name || 'Design', width: d.width, height: d.height, uploads: d.uploads || [], filePath,
+    try {
+      d = JSON.parse(text, (key, value) => ['__proto__', 'constructor', 'prototype'].includes(key) ? undefined : value);
+    } catch { toast('Ficheiro inválido'); return; }
+    const validSize = value => Number.isInteger(value) && value >= 50 && value <= 8000;
+    if (!d || !validSize(d.width) || !validSize(d.height) || !Array.isArray(d.pages)) {
+      toast('Este ficheiro não é um design válido do CANJA');
+      return;
+    }
+    const importedAssets = new Map();
+    const importSource = src => {
+      if (isImageData(src)) return storeAsset(src);
+      if (!isAsset(src)) return null;
+      const id = src.slice(assetPrefix.length);
+      if (!importedAssets.has(id)) {
+        const data = Object.hasOwn(d.assets || {}, id) ? d.assets[id] : null;
+        importedAssets.set(id, isImageData(data) ? storeAsset(data) : null);
+      }
+      return importedAssets.get(id);
+    };
+    doc = { name: typeof d.name === 'string' && d.name || 'Design', width: d.width, height: d.height, dpi: [96, 300].includes(d.dpi) ? d.dpi : presetDpi(d.width, d.height), uploads: (Array.isArray(d.uploads) ? d.uploads : []).map(importSource).filter(Boolean), filePath,
       pages: d.pages.map(p => {
-        const c = p && p.canvas !== undefined ? p.canvas : p; // compatível com a versão 1
-        return { ...blankPage(), json: c ? JSON.stringify(c) : null, title: (p && p.title) || '' };
+        const raw = p && p.canvas !== undefined ? p.canvas : p; // compatível com a versão 1
+        const title = typeof p?.title === 'string' ? p.title : '';
+        if (!raw || typeof raw !== 'object') return { ...blankPage(), title };
+        const c = {};
+        for (const key of ['version', 'objects', 'background', 'backgroundImage', 'overlay', 'overlayImage', 'clipPath']) {
+          if (Object.hasOwn(raw, key)) c[key] = raw[key];
+        }
+        if (!Array.isArray(c.objects)) c.objects = [];
+        visitCanvasJSON(c, object => {
+          if (typeof object.type === 'string' && object.type.toLowerCase() === 'image') {
+            object.src = importSource(object.src) || assetPrefix;
+          }
+          if (object.type === 'pattern' && typeof object.source === 'string' && !isImageData(object.source)) {
+            object.source = null;
+          }
+        });
+        return { ...blankPage(), json: JSON.stringify(c), title };
       }) };
     if (!doc.pages.length) doc.pages.push(blankPage());
     cur = 0;
     openEditor(true);
   }
+  async function openPDF(data, name) {
+    toast('A abrir PDF…', 20000);
+    const { width, height, pages } = await window.readPDFPages(data,
+      (i, total) => toast(`A importar página ${i} de ${total}…`, 20000), storeAsset);
+    doc = { name, width, height, dpi: 96, uploads: [], filePath: null,
+      pages: pages.map(page => ({
+        ...blankPage(),
+        json: JSON.stringify({ objects: [{
+          type: 'image', src: page.src, width: page.width, height: page.height,
+          left: (width - page.width) / 2, top: (height - page.height) / 2,
+          isBgImg: true, selectable: false, evented: false, name: 'Página do PDF'
+        }] })
+      })) };
+    cur = 0;
+    openEditor(true);
+    toast('PDF importado');
+  }
+
+  async function openSVG(text, name) {
+    const { objects, options } = await svgObjects(text);
+    if (!objects?.length) throw new Error('SVG sem elementos');
+    const group = new fabric.Group(objects, options);
+    const bounds = group.getBoundingRect();
+    const scale = Math.min(1, 8000 / bounds.width, 8000 / bounds.height);
+    const width = Math.max(50, Math.ceil(bounds.width * scale)), height = Math.max(50, Math.ceil(bounds.height * scale));
+    group.set({ scaleX: scale, scaleY: scale, name: 'Gráfico SVG' });
+    group.setPositionByOrigin(new fabric.Point((width - bounds.width * scale) / 2, (height - bounds.height * scale) / 2), 'left', 'top');
+    doc = { name, width, height, dpi: 96, uploads: [], filePath: null, pages: [{
+      ...blankPage(), json: JSON.stringify({ objects: [group.toObject(EXTRA)] })
+    }] };
+    cur = 0;
+    openEditor(true);
+  }
+
+  async function openFile(data, filename, filePath = null) {
+    const name = filename.split(/[\\/]/).pop().replace(/\.[^.]*$/, '') || 'Design';
+    try {
+      if (/\.pdf$/i.test(filename)) await openPDF(data, name);
+      else if (/\.svg$/i.test(filename)) await openSVG(data, name);
+      else openFromText(data, filePath);
+    } catch (error) {
+      console.error(error);
+      toast('Não foi possível importar o ficheiro: ' + error.message, 5000);
+    }
+  }
+
+  async function openBrowserFile(file) {
+    await openFile(/\.pdf$/i.test(file.name) ? await file.arrayBuffer() : await file.text(), file.name);
+  }
+
   async function openDesign() {
-    if (native) { const r = await native.open(); if (r) openFromText(r.data, r.path); return; }
-    const inp = document.createElement('input'); inp.type = 'file'; inp.accept = '.jrstudio,.json';
-    inp.onchange = async () => { const f = inp.files[0]; if (f) openFromText(await f.text(), null); };
-    inp.click();
+    if (native) {
+      try {
+        const result = await native.open();
+        if (result) await openFile(result.data, result.path, result.path);
+      } catch (error) {
+        console.error(error);
+        toast('Não foi possível abrir o ficheiro');
+      }
+      return;
+    }
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = '.jrstudio,.json,.pdf,.svg';
+    input.onchange = () => { if (input.files[0]) openBrowserFile(input.files[0]); };
+    input.click();
   }
   function scheduleThumb() {
     clearTimeout(thumbTimer);
     thumbTimer = setTimeout(() => {
-      if (!doc) return;
+      if (!doc || loading) return;
       try { doc.pages[cur].thumb = canvas.toDataURL({ format: 'jpeg', quality: 0.7, multiplier: 200 / (Math.max(W(), H()) * zoom) }); } catch { /* */ }
     }, 400);
   }
@@ -1467,7 +1748,7 @@
     autosaveTimer = setTimeout(async () => {
       if (!doc || cropCtx) return;
       try {
-        const payload = JSON.parse(serialize());
+        const payload = designPayload();
         payload.filePath = doc.filePath; payload.thumb = doc.pages[0].thumb; payload.savedAt = Date.now();
         const s = JSON.stringify(payload);
         if (native) await native.autosaveWrite(s); else { try { localStorage.setItem('jrstudio-autosave', s); } catch { /* */ } }
@@ -1489,51 +1770,54 @@
   async function exportAs(kind, pages = 'all', scale = 1, transparent = false) {
     if (cropCtx) finishCrop(true);
     flushCommitNow(); savePage();
+    const { width, height, dpi } = doc;
     const base = safeName(doc.name);
     canvas.discardActiveObject(); canvas.requestRenderAll();
-    const list = (kind === 'pdf' || pages === 'all') ? doc.pages.map((_, i) => i) : [cur];
+    const list = doc.pages.map(({ json }, index) => ({ json, index }))
+      .filter(({ index }) => kind === 'pdf' || pages === 'all' || index === cur);
+    const total = doc.pages.length;
+    const requested = kind === 'pdf' ? Math.max(scale, 1.5) : scale;
+    const multiplier = Math.min(requested, pixelScaleLimit(width, height, 120e6));
+    const reduction = kind !== 'svg' && multiplier < requested
+      ? ` · escala reduzida para ${new Intl.NumberFormat('pt-PT', { maximumFractionDigits: 2 }).format(multiplier)}×` : '';
     try {
-      if (kind === 'png' || kind === 'jpg') {
-        const fmt = kind === 'png' ? 'png' : 'jpeg', mime = 'image/' + fmt;
-        if (list.length === 1) {
-          toast('A preparar…', 8000);
-          const url = await renderJSONToURL(doc.pages[list[0]].json, scale, fmt, 0.92, transparent && kind === 'png');
-          const name = `${base}${doc.pages.length > 1 ? '-' + (list[0] + 1) : ''}.${kind}`;
-          const r = await saveOut({ name, filters: [{ name: kind.toUpperCase(), extensions: [kind] }], data: dataURLtoB64(url), encoding: 'base64', mime });
-          if (r) toast('Transferido: ' + String(r).split(/[\\/]/).pop());
-        } else {
-          const folder = native ? await native.chooseFolder() : null;
-          if (native && !folder) return;
-          toast('A preparar páginas…', 20000);
-          for (const i of list) {
-            const url = await renderJSONToURL(doc.pages[i].json, scale, fmt, 0.92, transparent && kind === 'png');
-            const name = `${base}-${i + 1}.${kind}`;
-            if (native) await native.writeInFolder({ folder, name, data: dataURLtoB64(url) });
-            else download(name, b64toBlob(dataURLtoB64(url), mime));
-          }
-          toast(`${list.length} páginas transferidas`);
-        }
-      } else if (kind === 'pdf') {
-        toast('A gerar PDF…', 20000);
+      if (kind === 'pdf') {
+        toast('A gerar PDF…' + reduction, 20000);
         const { jsPDF } = window.jspdf;
-        const orient = W() >= H() ? 'landscape' : 'portrait';
-        const pdf = new jsPDF({ orientation: orient, unit: 'px', format: [W(), H()], hotfixes: ['px_scaling'], compress: true });
-        for (const [n, i] of list.entries()) {
-          const url = await renderJSONToURL(doc.pages[i].json, Math.max(scale, 1.5), 'jpeg', 0.93);
-          if (n > 0) pdf.addPage([W(), H()], orient);
-          pdf.addImage(url, 'JPEG', 0, 0, W(), H(), undefined, 'FAST');
+        const orient = width >= height ? 'landscape' : 'portrait';
+        const size = [width * 72 / dpi, height * 72 / dpi];
+        const pdf = new jsPDF({ orientation: orient, unit: 'pt', format: size, compress: true });
+        for (const [n, { json }] of list.entries()) {
+          const image = await renderPageBlob(json, width, height, multiplier, 'image/jpeg', 0.93, false);
+          if (n > 0) pdf.addPage(size, orient);
+          pdf.addImage(new Uint8Array(await image.arrayBuffer()), 'JPEG', 0, 0, ...size, undefined, 'FAST');
         }
-        const buf = new Uint8Array(pdf.output('arraybuffer'));
-        const r = await saveOut({ name: base + '.pdf', filters: [{ name: 'PDF', extensions: ['pdf'] }], data: buf, encoding: 'binary', mime: 'application/pdf' });
-        if (r) toast('PDF transferido');
-      } else if (kind === 'svg') {
-        const i = list[0]; await ensureFonts(doc.pages[i].json);
-        const svg = await new Promise(res => {
-          const sc = new fabric.StaticCanvas(document.createElement('canvas'), { width: W(), height: H(), enableRetinaScaling: false });
-          sc.loadFromJSON(doc.pages[i].json || { objects: [] }, () => { const s = sc.toSVG(); sc.dispose(); res(s); });
-        });
-        const r = await saveOut({ name: base + '.svg', filters: [{ name: 'SVG', extensions: ['svg'] }], data: svg, mime: 'image/svg+xml' });
-        if (r) toast('SVG transferido');
+        const data = pdf.output('arraybuffer');
+        const r = await saveOut({ name: base + '.pdf', filters: [{ name: 'PDF', extensions: ['pdf'] }], data, encoding: 'binary', mime: 'application/pdf' });
+        if (r) toast('PDF transferido' + reduction, 5000);
+      } else {
+        const multiple = list.length > 1;
+        const folder = native && multiple ? await native.chooseFolder() : null;
+        if (native && multiple && !folder) return;
+        toast('A preparar…' + reduction, 20000);
+        const svg = kind === 'svg';
+        const mime = svg ? 'image/svg+xml' : kind === 'jpg' ? 'image/jpeg' : 'image/png';
+        const encoding = svg ? undefined : 'binary';
+        for (const { json, index } of list) {
+          const name = `${base}${total > 1 ? '-' + (index + 1) : ''}.${kind}`;
+          const data = svg
+            ? await renderPage(json, sc => sc.toSVG({ width, height, viewBox: { x: 0, y: 0, width, height } }))
+            : await renderPageBlob(json, width, height, multiplier, mime, 0.92, transparent && kind === 'png');
+          if (folder) {
+            await native.writeInFolder({ folder, name, data: svg ? data : await data.arrayBuffer(), encoding });
+          } else if (multiple) {
+            download(name, svg ? new Blob([data], { type: mime }) : data);
+          } else {
+            const r = await saveOut({ name, filters: [{ name: kind.toUpperCase(), extensions: [kind] }], data, encoding, mime });
+            if (r) toast('Transferido: ' + name + reduction, 5000);
+          }
+        }
+        if (multiple) toast(`${list.length} páginas transferidas` + reduction, 5000);
       }
     } catch (e) { console.error(e); toast('Erro ao exportar: ' + e.message, 5000); }
   }
@@ -1584,9 +1868,11 @@
       });
       p.json = JSON.stringify(j); p.thumb = null; p.preview = null;
     });
+    if (nw !== W() || nh !== H()) doc.dpi = presetDpi(nw, nh);
     doc.width = nw; doc.height = nh;
     $('#resizeModal').classList.add('hidden');
     tplKey = '';
+    state = doc.pages[cur].json;
     gotoPage(cur, () => { fit(); renderTemplateThumbs(); scheduleAutosave(); toast(`Redimensionado para ${nw} × ${nh} px`); });
   }
   $('#btnResize').onclick = openResize;
@@ -1598,7 +1884,8 @@
     flushCommitNow(); savePage(); capturePreview();
     const g = $('#gridPages'); g.innerHTML = '';
     doc.pages.forEach((p, i) => {
-      const b = el('button', i === cur ? 'active' : '', `<img alt=""><span>${i + 1}${p.title ? ' · ' + p.title : ''}</span>`);
+      const b = el('button', i === cur ? 'active' : '', '<img alt=""><span></span>');
+      b.querySelector('span').textContent = `${i + 1}${p.title ? ' · ' + p.title : ''}`;
       b.querySelector('img').src = p.preview || p.thumb || '';
       b.onclick = () => { $('#gridModal').classList.add('hidden'); gotoPage(i); };
       g.appendChild(b);
@@ -1664,7 +1951,11 @@
     const files = [...cd.files].filter(f => f.type.startsWith('image/'));
     if (files.length) { e.preventDefault(); importFiles(files); return; }
     const txt = cd.getData('text/plain');
-    if (txt === CLIP_MARK && clipboard) { e.preventDefault(); pasteClone(clipboard); return; }
+    if (txt === CLIP_MARK) {
+      e.preventDefault();
+      if (clipboard) pasteClone(clipboard);
+      return;
+    }
     if (txt && txt.trim()) {
       e.preventDefault();
       if (/^\s*<svg[\s>]/i.test(txt)) { addSVGFile(txt); return; }
@@ -1682,22 +1973,32 @@
     const inside = p.x >= 0 && p.y >= 0 && p.x <= W() && p.y <= H();
     const shape = e.dataTransfer.getData('text/jr-shape');
     if (shape) { const s = JSON.parse(shape); const def = (s.list === 'lines' ? D.lines : D.shapes).find(x => x.name === s.name); if (def) addShape(def, inside ? p : null); return; }
-    const files = [...e.dataTransfer.files]; if (!files.length) return;
+    const files = [...e.dataTransfer.files];
     const target = inside ? canvas.findTarget(e, false) : null;
-    importFiles(files, inside ? p : null, target && target.frameShape ? target : null);
+    const frame = target?.frameShape ? target : null;
+    const point = inside ? p : null;
+    const uri = e.dataTransfer.getData('text/uri-list').split(/\r?\n/).map(line => line.trim()).find(isImageData);
+    if (uri) addImage(uri, point, null, frame);
+    else if (files.length) importFiles(files, point, frame);
   });
   document.addEventListener('dragover', e => e.preventDefault());
-  document.addEventListener('drop', e => e.preventDefault());
+  document.addEventListener('drop', e => {
+    e.preventDefault();
+    if (!$('#home').classList.contains('hidden')) {
+      const file = [...e.dataTransfer.files].find(f => /\.(jrstudio|json|pdf|svg)$/i.test(f.name));
+      if (file) openBrowserFile(file);
+    }
+  });
 
   // ---------- ecrãs ----------
   function openEditor(fromFile) {
     $('#home').classList.add('hidden'); $('#editor').classList.remove('hidden');
     $('#docName').value = doc.name;
-    undoStack = []; redoStack = []; state = null; tplKey = '';
+    undoStack = []; redoStack = []; tplKey = '';
+    fit(); renderUploads(); renderTemplateThumbs();
     loadJSON(doc.pages[cur].json, () => {
       savePage();
-      fit(); renderUploads(); updateUndoButtons(); updateCtx(); refreshLayers(); updateBgDot();
-      renderTemplateThumbs();
+      updateUndoButtons(); updateCtx(); refreshLayers(); updateBgDot();
       $('#saveState').textContent = fromFile ? 'Aberto' : '';
       scheduleThumb(); scheduleAutosave();
     });
@@ -1725,7 +2026,7 @@
       const k = 90 / Math.max(p.w, p.h);
       const b = el('button', 'preset', `<div class="shape"><div style="width:${p.w * k}px;height:${p.h * k}px"></div></div><b>${p.name}</b><span>${p.w} × ${p.h} px</span>`);
       b.dataset.q = norm(p.name + ' ' + p.cat);
-      b.onclick = () => newDoc(p.w, p.h, p.name);
+      b.onclick = () => newDoc(p.w, p.h, p.name, printPreset(p) ? 300 : 96);
       g.appendChild(b);
     });
     [...new Set(D.presets.map(p => p.cat))].forEach(c => {

@@ -1,4 +1,4 @@
-// Define ícone e informação de versão do .exe sem precisar de Wine (funciona em Linux, macOS e Windows).
+// Aplica o ícone e a informação de versão ao .exe sem precisar de Wine (funciona em Linux, macOS e Windows).
 const fs = require('fs');
 const path = require('path');
 
@@ -26,8 +26,8 @@ exports.default = async function afterPack(context) {
     vi.setProductVersion(major, minor, patch, 0, 1033);
     const lang2 = vi.getAllLanguagesForStringValues()[0] || { lang: 1033, codepage: 1200 };
     vi.setStringValues(lang2, {
-      FileDescription: 'JR Studio', ProductName: 'JR Studio', CompanyName: 'João Raposo',
-      LegalCopyright: '© 2026 João Raposo', InternalName: 'JR Studio', OriginalFilename: `${productName}.exe`
+      FileDescription: productName, ProductName: productName, CompanyName: 'João Raposo',
+      LegalCopyright: '© 2026 João Raposo', InternalName: productName, OriginalFilename: `${productName}.exe`
     });
     vi.outputToResourceEntries(res.entries);
   }
